@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronRight, X, Printer, FileDown, Plus, LayoutGrid, List } from 'lucide-react';
 import { todayStr } from '../../shared/formatters.ts';
 import { useApp } from '../../context/AppContext.tsx';
@@ -377,14 +377,12 @@ export function DashboardSkeleton() {
         </div>
       </div>
 
-      {/* 5 KPI cards skeleton */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        {Array.from({ length: 5 }).map((_, i) => (
+      {/* 4 KPI cards skeleton */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {Array.from({ length: 4 }).map((_, i) => (
           <div
             key={i}
-            className={`bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-4 flex flex-col gap-2.5 ${
-              i === 4 ? 'col-span-2 lg:col-span-1' : ''
-            }`}
+            className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-4 flex flex-col gap-2.5"
           >
             <Skeleton className="h-3.5 w-20" />
             <Skeleton className="h-6 w-28" />
@@ -595,3 +593,52 @@ export function ConfirmDialog() {
     </Modal>
   );
 }
+
+export const PAGE_SIZE = 30;
+
+export function useVisibleCount(resetKey: string | number, initial = PAGE_SIZE) {
+  const [visibleCount, setVisibleCount] = useState(initial);
+
+  useEffect(() => {
+    setVisibleCount(initial);
+  }, [resetKey, initial]);
+
+  const loadMore = useCallback(() => {
+    setVisibleCount((prev) => prev + initial);
+  }, [initial]);
+
+  return { visibleCount, loadMore };
+}
+
+export function LoadMoreBar({
+  shown,
+  total,
+  step = PAGE_SIZE,
+  label = 'items',
+  onLoadMore,
+}: {
+  shown: number;
+  total: number;
+  step?: number;
+  label?: string;
+  onLoadMore: () => void;
+}) {
+  if (total <= 0) return null;
+  const remaining = Math.max(0, total - shown);
+  const nextBatch = Math.min(step, remaining);
+
+  return (
+    <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 px-4 py-3 border-t border-slate-100 dark:border-neutral-800 text-xs text-slate-500 dark:text-neutral-400">
+      <span className="tabular-nums">
+        Showing <strong className="font-semibold text-slate-800 dark:text-neutral-200">{Math.min(shown, total)}</strong> of{' '}
+        <strong className="font-semibold text-slate-800 dark:text-neutral-200">{total}</strong> {label}
+      </span>
+      {remaining > 0 && (
+        <Button variant="secondary" size="sm" onClick={onLoadMore}>
+          Load {nextBatch} more
+        </Button>
+      )}
+    </div>
+  );
+}
+

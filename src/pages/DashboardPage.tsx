@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Boxes,
   ChevronRight,
-  ClockAlert,
   Copy,
   IndianRupee,
   TrendingUp,
@@ -21,12 +20,14 @@ import {
   Card,
   DashboardSkeleton,
   EmptyState,
+  LoadMoreBar,
   Modal,
   PageHeader,
   ReportActions,
+  useVisibleCount,
 } from '../components/ui/Primitives.tsx';
 
-type DetailModal = 'today' | 'cust-due' | 'sup-due' | 'overdue' | 'all-sales' | null;
+type DetailModal = 'today' | 'cust-due' | 'sup-due' | 'all-sales' | null;
 
 export function DashboardPage() {
   const { settings, theme, toast } = useApp();
@@ -38,7 +39,12 @@ export function DashboardPage() {
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [fixSql, setFixSql] = useState('');
   const [modal, setModal] = useState<DetailModal>(null);
-  const [allInvoices, setAllInvoices] = useState<(Invoice & { customerName: string })[]>([]);
+  const [allInvoices, setAllInvoices] = useState<(Invoice & { customerName: string })[]>(() => {
+    const c = api.peek<{ invoices: (Invoice & { customerName: string })[] }>('/api/invoices');
+    return c?.invoices || [];
+  });
+  const lowStockPager = useVisibleCount('low-stock');
+  const modalPager = useVisibleCount(modal || 'none');
 
   const load = useCallback(async (showSkeleton = false) => {
     if (showSkeleton || !api.peek<DashboardSummary>('/api/dashboard')) {
@@ -140,7 +146,6 @@ export function DashboardPage() {
     ['Total Sales', formatRupees(data.totalSales)],
     ["Today's Sales", formatRupees(data.todaySales)],
     ['Customer Due', formatRupees(data.customerDue)],
-    ['Overdue 30+ days', formatRupees(data.overdueTotal)],
     ['Supplier Due', formatRupees(data.supplierDue)],
   ];
   const reportTables = [
@@ -184,15 +189,6 @@ export function DashboardPage() {
       onClick: () => setModal('cust-due'),
     },
     {
-      label: 'Overdue 30+ days',
-      value: formatRupees(data.overdueTotal),
-      sub: `${data.overdueList.length} overdue invoices`,
-      color: 'text-white dark:text-red-400',
-      iconBg: 'bg-white/15 text-white dark:bg-red-500/15 dark:text-red-400',
-      icon: ClockAlert,
-      onClick: () => setModal('overdue'),
-    },
-    {
       label: 'Supplier Due',
       value: formatRupees(data.supplierDue),
       sub: `${data.suppliersWithDue} suppliers to pay`,
@@ -216,18 +212,16 @@ export function DashboardPage() {
         }
       />
 
-      {/* 5 KPI Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
-        {cards.map((c, idx) => {
+      {/* 4 KPI Grid */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        {cards.map((c) => {
           const Icon = c.icon;
           return (
             <button
               key={c.label}
               type="button"
               onClick={c.onClick}
-              className={`group relative overflow-hidden text-left bg-gradient-to-br from-[#043d2e] via-[#085540] to-[#238767] dark:from-[#141414] dark:via-[#141414] dark:to-[#141414] border border-emerald-700/35 dark:border-neutral-800 hover:border-emerald-500/60 dark:hover:border-neutral-700 rounded-2xl p-4 shadow-[0_10px_24px_-14px_rgba(6,78,59,0.55)] hover:shadow-[0_16px_30px_-14px_rgba(6,78,59,0.65)] dark:shadow-none hover:-translate-y-0.5 transition-all duration-150 cursor-pointer flex flex-col justify-between ${
-                idx === 4 ? 'col-span-2 lg:col-span-1' : ''
-              }`}
+              className="group relative overflow-hidden text-left bg-gradient-to-br from-[#043d2e] via-[#085540] to-[#238767] dark:from-[#141414] dark:via-[#141414] dark:to-[#141414] border border-emerald-700/35 dark:border-neutral-800 hover:border-emerald-500/60 dark:hover:border-neutral-700 rounded-2xl p-4 shadow-[0_10px_24px_-14px_rgba(6,78,59,0.55)] hover:shadow-[0_16px_30px_-14px_rgba(6,78,59,0.65)] dark:shadow-none hover:-translate-y-0.5 transition-all duration-150 cursor-pointer flex flex-col justify-between"
             >
               <span
                 aria-hidden="true"
@@ -363,7 +357,7 @@ export function DashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {data.lowStockProducts.slice(0, 15).map((p) => {
+                {data.lowStockProducts.slice(0, lowStockPager.visibleCount).map((p) => {
                   const unit = p.dual ? p.base_unit || '' : p.unit || '';
                   const cat = p.category || 'Other';
                   return (
@@ -398,6 +392,14 @@ export function DashboardPage() {
                 })}
               </tbody>
             </table>
+            <div className="-mx-4 sm:-mx-5 mt-1">
+              <LoadMoreBar
+                shown={lowStockPager.visibleCount}
+                total={data.lowStockProducts.length}
+                label="items"
+                onLoadMore={lowStockPager.loadMore}
+              />
+            </div>
           </div>
         )}
       </Card>
@@ -425,7 +427,7 @@ export function DashboardPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {list.map((inv) => (
+                  {list.slice(0, modalPager.visibleCount).map((inv) => (
                     <tr key={inv.id}>
                       <td className="py-2 pr-3">
                         <a
@@ -452,6 +454,12 @@ export function DashboardPage() {
                   ))}
                 </tbody>
               </table>
+              <LoadMoreBar
+                shown={modalPager.visibleCount}
+                total={list.length}
+                label="invoices"
+                onLoadMore={modalPager.loadMore}
+              />
             </div>
           );
         })()}
@@ -483,7 +491,7 @@ export function DashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {data.customersDueList.map((c) => (
+                {data.customersDueList.slice(0, modalPager.visibleCount).map((c) => (
                   <tr key={c.id}>
                     <td className="py-2 pr-3">
                       <a
@@ -505,6 +513,12 @@ export function DashboardPage() {
                 ))}
               </tbody>
             </table>
+            <LoadMoreBar
+              shown={modalPager.visibleCount}
+              total={data.customersDueList.length}
+              label="customers"
+              onLoadMore={modalPager.loadMore}
+            />
           </div>
         )}
       </Modal>
@@ -535,7 +549,7 @@ export function DashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {data.suppliersDueList.map((s) => (
+                {data.suppliersDueList.slice(0, modalPager.visibleCount).map((s) => (
                   <tr key={s.id}>
                     <td className="py-2 pr-3">
                       <a
@@ -559,58 +573,12 @@ export function DashboardPage() {
                 ))}
               </tbody>
             </table>
-          </div>
-        )}
-      </Modal>
-
-      <Modal
-        open={modal === 'overdue'}
-        title="Overdue 30+ days"
-        onClose={() => setModal(null)}
-        maxWidth="max-w-3xl"
-      >
-        <div className="mb-3 flex items-center justify-between text-sm">
-          <span className="text-slate-500">Total overdue</span>
-          <span className="font-mono tabular-nums font-bold text-red-600 dark:text-red-400">
-            {formatRupees(data.overdueTotal)}
-          </span>
-        </div>
-        {data.overdueList.length === 0 ? (
-          <EmptyState title="No overdue invoices" />
-        ) : (
-          <div className="overflow-x-auto max-h-[60vh]">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
-                  <th className="text-left py-2 pr-3 font-medium">Invoice</th>
-                  <th className="text-left py-2 pr-3 font-medium">Customer</th>
-                  <th className="text-right py-2 pr-3 font-medium">Age</th>
-                  <th className="text-right py-2 font-medium">Due</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {data.overdueList.map((inv) => (
-                  <tr key={inv.id}>
-                    <td className="py-2 pr-3">
-                      <a
-                        href={`#/invoice/${inv.id}`}
-                        onClick={() => setModal(null)}
-                        className="font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
-                      >
-                        {inv.invoice_no}
-                      </a>
-                    </td>
-                    <td className="py-2 pr-3">{inv.customerName}</td>
-                    <td className="py-2 pr-3 text-right font-mono tabular-nums text-red-600 dark:text-red-400">
-                      {inv.ageDays} days
-                    </td>
-                    <td className="py-2 text-right font-mono tabular-nums font-semibold text-red-600 dark:text-red-400">
-                      {formatRupees(inv.due)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <LoadMoreBar
+              shown={modalPager.visibleCount}
+              total={data.suppliersDueList.length}
+              label="suppliers"
+              onLoadMore={modalPager.loadMore}
+            />
           </div>
         )}
       </Modal>

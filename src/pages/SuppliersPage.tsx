@@ -15,11 +15,13 @@ import {
   KpiCard,
   Label,
   LoadingState,
+  LoadMoreBar,
   Modal,
   PageHeader,
   ReportActions,
   Select,
   useViewMode,
+  useVisibleCount,
   ViewToggle,
 } from '../components/ui/Primitives.tsx';
 
@@ -163,15 +165,22 @@ export function SupplierFormModal({
 
 export function SuppliersPage() {
   const { settings, toast, confirmAction } = useApp();
-  const [suppliers, setSuppliers] = useState<SupplierWithTotals[]>([]);
-  const [summary, setSummary] = useState({ count: 0, totalPurchase: 0, totalPaid: 0, totalDue: 0 });
-  const [loading, setLoading] = useState(true);
+  const cached = api.peek<{
+    suppliers: SupplierWithTotals[];
+    summary: { count: number; totalPurchase: number; totalPaid: number; totalDue: number };
+  }>('/api/suppliers');
+  const [suppliers, setSuppliers] = useState<SupplierWithTotals[]>(() => cached?.suppliers || []);
+  const [summary, setSummary] = useState(
+    () => cached?.summary || { count: 0, totalPurchase: 0, totalPaid: 0, totalDue: 0 }
+  );
+  const [loading, setLoading] = useState(() => !cached);
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [viewMode, setViewMode] = useViewMode('suppliers', 'grid');
+  const { visibleCount, loadMore } = useVisibleCount(search);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!api.peek('/api/suppliers')) setLoading(true);
     try {
       const res = await api.get<{
         suppliers: SupplierWithTotals[];
@@ -325,7 +334,7 @@ export function SuppliersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {filtered.map((s) => (
+                {filtered.slice(0, visibleCount).map((s) => (
                   <tr
                     key={s.id}
                     onClick={() => {
@@ -381,10 +390,17 @@ export function SuppliersPage() {
               </tbody>
             </table>
           </div>
+          <LoadMoreBar
+            shown={visibleCount}
+            total={filtered.length}
+            label="suppliers"
+            onLoadMore={loadMore}
+          />
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filtered.map((s) => (
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filtered.slice(0, visibleCount).map((s) => (
             <Card
               key={s.id}
               onClick={() => {
@@ -454,7 +470,16 @@ export function SuppliersPage() {
                 </div>
               </div>
             </Card>
-          ))}
+            ))}
+          </div>
+          <Card className="p-0 overflow-hidden">
+            <LoadMoreBar
+              shown={visibleCount}
+              total={filtered.length}
+              label="suppliers"
+              onLoadMore={loadMore}
+            />
+          </Card>
         </div>
       )}
 

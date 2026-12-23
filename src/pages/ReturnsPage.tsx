@@ -12,9 +12,11 @@ import {
   Input,
   Label,
   LoadingState,
+  LoadMoreBar,
   PageHeader,
   ReportActions,
   useViewMode,
+  useVisibleCount,
   ViewToggle,
 } from '../components/ui/Primitives.tsx';
 import { SearchSelect, type SearchSelectOption } from '../components/ui/SearchSelect.tsx';
@@ -31,11 +33,19 @@ interface ReturnableInvoice extends Invoice {
 
 export function ReturnsPage() {
   const { settings, toast, confirmAction } = useApp();
-  const [returns, setReturns] = useState<ReturnRow[]>([]);
-  const [returnableInvoices, setReturnableInvoices] = useState<ReturnableInvoice[]>([]);
-  const [summary, setSummary] = useState({ count: 0, totalRefunded: 0 });
-  const [loading, setLoading] = useState(true);
+  const cached = api.peek<{
+    returns: ReturnRow[];
+    returnableInvoices: ReturnableInvoice[];
+    summary: { count: number; totalRefunded: number };
+  }>('/api/returns');
+  const [returns, setReturns] = useState<ReturnRow[]>(() => cached?.returns || []);
+  const [returnableInvoices, setReturnableInvoices] = useState<ReturnableInvoice[]>(
+    () => cached?.returnableInvoices || []
+  );
+  const [summary, setSummary] = useState(() => cached?.summary || { count: 0, totalRefunded: 0 });
+  const [loading, setLoading] = useState(() => !cached);
   const [viewMode, setViewMode] = useViewMode('returns', 'list');
+  const { visibleCount, loadMore } = useVisibleCount('returns');
 
   const [selectedInvId, setSelectedInvId] = useState('');
   const [selectedItemIdx, setSelectedItemIdx] = useState<number | null>(null);
@@ -47,7 +57,7 @@ export function ReturnsPage() {
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!api.peek('/api/returns')) setLoading(true);
     try {
       const res = await api.get<{
         returns: ReturnRow[];
@@ -286,7 +296,7 @@ export function ReturnsPage() {
           <EmptyState title="No returns recorded yet" />
         ) : viewMode === 'grid' ? (
           <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {returns.map((r) => (
+            {returns.slice(0, visibleCount).map((r) => (
               <div
                 key={r.id}
                 className="rounded-xl border border-slate-200/80 dark:border-neutral-800 bg-white dark:bg-[#191919] p-4 flex flex-col justify-between gap-3 transition-all duration-150 hover:border-emerald-600/45 dark:hover:border-emerald-500/40 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5"
@@ -345,7 +355,7 @@ export function ReturnsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {returns.map((r) => (
+                {returns.slice(0, visibleCount).map((r) => (
                   <tr
                     key={r.id}
                     className="hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60 transition-colors duration-150"
@@ -382,6 +392,14 @@ export function ReturnsPage() {
               </tbody>
             </table>
           </div>
+        )}
+        {!loading && returns.length > 0 && (
+          <LoadMoreBar
+            shown={visibleCount}
+            total={returns.length}
+            label="returns"
+            onLoadMore={loadMore}
+          />
         )}
       </Card>
     </div>

@@ -11,7 +11,7 @@ export class ApiError extends Error {
   }
 }
 
-const CACHE_TTL_MS = 60_000;
+const CACHE_TTL_MS = 5 * 60_000;
 const getCache = new Map<string, { data: unknown; ts: number }>();
 
 export function invalidateApiCache(prefix?: string): void {

@@ -12,10 +12,12 @@ import {
   KpiCard,
   Label,
   LoadingState,
+  LoadMoreBar,
   PageHeader,
   ReportActions,
   Select,
   useViewMode,
+  useVisibleCount,
   ViewToggle,
 } from '../components/ui/Primitives.tsx';
 
@@ -26,16 +28,23 @@ interface InvoiceRow extends Invoice {
 
 export function InvoicesPage() {
   const { settings, toast, confirmAction } = useApp();
-  const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
-  const [summary, setSummary] = useState({ count: 0, totalSales: 0, totalPaid: 0, totalDue: 0 });
-  const [loading, setLoading] = useState(true);
+  const cached = api.peek<{
+    invoices: InvoiceRow[];
+    summary: { count: number; totalSales: number; totalPaid: number; totalDue: number };
+  }>('/api/invoices');
+  const [invoices, setInvoices] = useState<InvoiceRow[]>(() => cached?.invoices || []);
+  const [summary, setSummary] = useState(
+    () => cached?.summary || { count: 0, totalSales: 0, totalPaid: 0, totalDue: 0 }
+  );
+  const [loading, setLoading] = useState(() => !cached);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [sortBy, setSortBy] = useState('date-desc');
   const [viewMode, setViewMode] = useViewMode('invoices', 'list');
+  const { visibleCount, loadMore } = useVisibleCount(`${search}|${statusFilter}|${sortBy}`);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!api.peek('/api/invoices')) setLoading(true);
     try {
       const res = await api.get<{
         invoices: InvoiceRow[];
@@ -212,8 +221,9 @@ export function InvoicesPage() {
           />
         </Card>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {filtered.map((inv) => {
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {filtered.slice(0, visibleCount).map((inv) => {
             const isReturn = inv.invoice_no.startsWith('RET-');
             const isOld = inv.invoice_no.startsWith('OLD-');
             return (
@@ -309,7 +319,16 @@ export function InvoicesPage() {
                 </div>
               </Card>
             );
-          })}
+            })}
+          </div>
+          <Card className="p-0 overflow-hidden">
+            <LoadMoreBar
+              shown={visibleCount}
+              total={filtered.length}
+              label="invoices"
+              onLoadMore={loadMore}
+            />
+          </Card>
         </div>
       ) : (
         <Card className="p-0 overflow-hidden">
@@ -327,7 +346,7 @@ export function InvoicesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {filtered.map((inv) => {
+                {filtered.slice(0, visibleCount).map((inv) => {
                   const isReturn = inv.invoice_no.startsWith('RET-');
                   const isOld = inv.invoice_no.startsWith('OLD-');
                   return (
@@ -420,6 +439,12 @@ export function InvoicesPage() {
               </tbody>
             </table>
           </div>
+          <LoadMoreBar
+            shown={visibleCount}
+            total={filtered.length}
+            label="invoices"
+            onLoadMore={loadMore}
+          />
         </Card>
       )}
     </div>

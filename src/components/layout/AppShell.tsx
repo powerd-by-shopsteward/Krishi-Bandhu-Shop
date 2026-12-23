@@ -14,7 +14,6 @@ import {
   BadgePercent,
   HeartPulse,
   FileSpreadsheet,
-  FileUp,
   Store,
   Calculator,
   LogOut,
@@ -63,7 +62,6 @@ const NAV_SECTIONS: readonly { title: string; items: readonly NavItem[] }[] = [
   {
     title: 'Shop',
     items: [
-      { href: '#/import', key: 'import', icon: FileUp },
       { href: '#/myshop', key: 'myshop', icon: Store },
     ],
   },

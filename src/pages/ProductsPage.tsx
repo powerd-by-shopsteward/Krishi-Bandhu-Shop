@@ -14,29 +14,48 @@ import {
   KpiCard,
   Label,
   LoadingState,
+  LoadMoreBar,
   Modal,
   PageHeader,
   ReportActions,
   Select,
   useViewMode,
+  useVisibleCount,
   ViewToggle,
 } from '../components/ui/Primitives.tsx';
 
 export function ProductsPage({ initialSearch = '' }: { initialSearch?: string }) {
   const { settings, toast, confirmAction } = useApp();
-  const [products, setProducts] = useState<ProductWithComputed[]>([]);
-  const [summary, setSummary] = useState({
-    totalCostValue: 0,
-    totalRetailValue: 0,
-    lowStockCount: 0,
-    outOfStockCount: 0,
-  });
-  const [loading, setLoading] = useState(true);
+  const cached = api.peek<{
+    products: ProductWithComputed[];
+    totalCostValue: number;
+    totalRetailValue: number;
+    lowStockCount: number;
+    outOfStockCount: number;
+  }>('/api/products');
+  const [products, setProducts] = useState<ProductWithComputed[]>(() => cached?.products || []);
+  const [summary, setSummary] = useState(() =>
+    cached
+      ? {
+          totalCostValue: cached.totalCostValue,
+          totalRetailValue: cached.totalRetailValue,
+          lowStockCount: cached.lowStockCount,
+          outOfStockCount: cached.outOfStockCount,
+        }
+      : {
+          totalCostValue: 0,
+          totalRetailValue: 0,
+          lowStockCount: 0,
+          outOfStockCount: 0,
+        }
+  );
+  const [loading, setLoading] = useState(() => !cached);
   const [search, setSearch] = useState(initialSearch);
   const [catFilter, setCatFilter] = useState('');
   const [sortBy, setSortBy] = useState('name');
   const [stockFilter, setStockFilter] = useState('');
   const [viewMode, setViewMode] = useViewMode('products', 'grid');
+  const { visibleCount, loadMore } = useVisibleCount(`${search}|${catFilter}|${sortBy}|${stockFilter}`);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ProductWithComputed | null>(null);
@@ -67,7 +86,7 @@ export function ProductsPage({ initialSearch = '' }: { initialSearch?: string })
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!api.peek('/api/products')) setLoading(true);
     try {
       const res = await api.get<{
         products: ProductWithComputed[];
@@ -409,7 +428,7 @@ export function ProductsPage({ initialSearch = '' }: { initialSearch?: string })
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {filtered.map((p) => (
+                {filtered.slice(0, visibleCount).map((p) => (
                   <tr
                     key={p.id}
                     className="hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60 transition-colors duration-150"
@@ -499,10 +518,17 @@ export function ProductsPage({ initialSearch = '' }: { initialSearch?: string })
               </tbody>
             </table>
           </div>
+          <LoadMoreBar
+            shown={visibleCount}
+            total={filtered.length}
+            label="products"
+            onLoadMore={loadMore}
+          />
         </Card>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {filtered.map((p) => (
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {filtered.slice(0, visibleCount).map((p) => (
             <Card
               key={p.id}
               className="flex flex-col justify-between gap-3 transition-all duration-150 hover:border-emerald-600/45 dark:hover:border-emerald-500/40 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5"
@@ -586,7 +612,16 @@ export function ProductsPage({ initialSearch = '' }: { initialSearch?: string })
                 </div>
               </div>
             </Card>
-          ))}
+            ))}
+          </div>
+          <Card className="p-0 overflow-hidden">
+            <LoadMoreBar
+              shown={visibleCount}
+              total={filtered.length}
+              label="products"
+              onLoadMore={loadMore}
+            />
+          </Card>
         </div>
       )}
 

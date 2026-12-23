@@ -12,10 +12,12 @@ import {
   KpiCard,
   Label,
   LoadingState,
+  LoadMoreBar,
   PageHeader,
   ReportActions,
   Select,
   useViewMode,
+  useVisibleCount,
   ViewToggle,
 } from '../components/ui/Primitives.tsx';
 
@@ -26,15 +28,22 @@ interface PurchaseRow extends SupplierInvoice {
 
 export function PurchasesPage() {
   const { settings, toast, confirmAction } = useApp();
-  const [bills, setBills] = useState<PurchaseRow[]>([]);
-  const [summary, setSummary] = useState({ total: 0, paid: 0, due: 0, count: 0 });
-  const [loading, setLoading] = useState(true);
+  const cached = api.peek<{
+    bills: PurchaseRow[];
+    summary: { total: number; paid: number; due: number; count: number };
+  }>('/api/purchases');
+  const [bills, setBills] = useState<PurchaseRow[]>(() => cached?.bills || []);
+  const [summary, setSummary] = useState(
+    () => cached?.summary || { total: 0, paid: 0, due: 0, count: 0 }
+  );
+  const [loading, setLoading] = useState(() => !cached);
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState('date-desc');
   const [viewMode, setViewMode] = useViewMode('purchases', 'list');
+  const { visibleCount, loadMore } = useVisibleCount(`${search}|${sortBy}`);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!api.peek('/api/purchases')) setLoading(true);
     try {
       const res = await api.get<{
         bills: PurchaseRow[];
@@ -171,8 +180,9 @@ export function PurchasesPage() {
           />
         </Card>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {filtered.map((b) => (
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {filtered.slice(0, visibleCount).map((b) => (
             <Card
               key={b.id}
               onClick={() => {
@@ -239,7 +249,16 @@ export function PurchasesPage() {
                 </div>
               </div>
             </Card>
-          ))}
+            ))}
+          </div>
+          <Card className="p-0 overflow-hidden">
+            <LoadMoreBar
+              shown={visibleCount}
+              total={filtered.length}
+              label="purchase bills"
+              onLoadMore={loadMore}
+            />
+          </Card>
         </div>
       ) : (
         <Card className="p-0 overflow-hidden">
@@ -257,7 +276,7 @@ export function PurchasesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {filtered.map((b) => (
+                {filtered.slice(0, visibleCount).map((b) => (
                   <tr
                     key={b.id}
                     className="hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60 transition-colors duration-150"
@@ -300,6 +319,12 @@ export function PurchasesPage() {
               </tbody>
             </table>
           </div>
+          <LoadMoreBar
+            shown={visibleCount}
+            total={filtered.length}
+            label="purchase bills"
+            onLoadMore={loadMore}
+          />
         </Card>
       )}
     </div>

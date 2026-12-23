@@ -12,10 +12,12 @@ import {
   KpiCard,
   Label,
   LoadingState,
+  LoadMoreBar,
   Modal,
   PageHeader,
   ReportActions,
   Select,
+  useVisibleCount,
 } from '../components/ui/Primitives.tsx';
 
 export function MarginPage() {
@@ -24,9 +26,12 @@ export function MarginPage() {
   const [from, setFrom] = useState('2020-01-01');
   const [to, setTo] = useState(todayStr());
   const [sortBy, setSortBy] = useState('date-desc');
-  const [data, setData] = useState<MarginSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const queryUrl = `/api/margin?from=${encodeURIComponent(preset === 'all' ? '0000-01-01' : from)}&to=${encodeURIComponent(preset === 'all' ? '9999-12-31' : to)}&sortBy=${encodeURIComponent(sortBy)}`;
+  const cached = api.peek<MarginSummary>(queryUrl);
+  const [data, setData] = useState<MarginSummary | null>(() => cached || null);
+  const [loading, setLoading] = useState(() => !cached);
   const [selected, setSelected] = useState<InvoiceMarginRow | null>(null);
+  const { visibleCount, loadMore } = useVisibleCount(queryUrl);
 
   function applyPreset(next: typeof preset) {
     setPreset(next);
@@ -53,20 +58,16 @@ export function MarginPage() {
   }
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!api.peek<MarginSummary>(queryUrl)) setLoading(true);
     try {
-      const qFrom = preset === 'all' ? '0000-01-01' : from;
-      const qTo = preset === 'all' ? '9999-12-31' : to;
-      const res = await api.get<MarginSummary>(
-        `/api/margin?from=${encodeURIComponent(qFrom)}&to=${encodeURIComponent(qTo)}&sortBy=${encodeURIComponent(sortBy)}`
-      );
+      const res = await api.get<MarginSummary>(queryUrl);
       setData(res);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed loading margin report', 'error');
     } finally {
       setLoading(false);
     }
-  }, [preset, from, to, sortBy, toast]);
+  }, [queryUrl, toast]);
 
   useEffect(() => {
     void load();
@@ -195,7 +196,7 @@ export function MarginPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                    {data.rows.map((r) => (
+                    {data.rows.slice(0, visibleCount).map((r) => (
                       <tr
                         key={r.invoice.id}
                         onClick={() => setSelected(r)}
@@ -224,6 +225,12 @@ export function MarginPage() {
                     ))}
                   </tbody>
                 </table>
+                <LoadMoreBar
+                  shown={visibleCount}
+                  total={data.rows.length}
+                  label="invoices"
+                  onLoadMore={loadMore}
+                />
               </div>
             )}
           </Card>

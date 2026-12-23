@@ -8,19 +8,23 @@ import {
   EmptyState,
   KpiCard,
   LoadingState,
+  LoadMoreBar,
   PageHeader,
   useViewMode,
+  useVisibleCount,
   ViewToggle,
 } from '../components/ui/Primitives.tsx';
 
 export function SeedsPage() {
   const { toast } = useApp();
-  const [data, setData] = useState<SeedsDashboardResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cached = api.peek<SeedsDashboardResponse>('/api/seeds');
+  const [data, setData] = useState<SeedsDashboardResponse | null>(() => cached || null);
+  const [loading, setLoading] = useState(() => !cached);
   const [viewMode, setViewMode] = useViewMode('seeds', 'list');
+  const { visibleCount, loadMore } = useVisibleCount('seeds');
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!api.peek<SeedsDashboardResponse>('/api/seeds')) setLoading(true);
     try {
       const res = await api.get<SeedsDashboardResponse>('/api/seeds');
       setData(res);
@@ -77,7 +81,7 @@ export function SeedsPage() {
           <EmptyState title='No products found with category "Seed".' />
         ) : viewMode === 'grid' ? (
           <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {data.rows.map((r) => (
+            {data.rows.slice(0, visibleCount).map((r) => (
               <div
                 key={r.product.id}
                 className="rounded-xl border border-slate-200/80 dark:border-neutral-800 bg-white dark:bg-[#191919] p-4 flex flex-col justify-between gap-3 transition-all duration-150 hover:border-emerald-600/45 dark:hover:border-emerald-500/40 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5"
@@ -139,7 +143,7 @@ export function SeedsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {data.rows.map((r) => (
+                {data.rows.slice(0, visibleCount).map((r) => (
                   <tr
                     key={r.product.id}
                     className="hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60 transition-colors duration-150"
@@ -171,6 +175,14 @@ export function SeedsPage() {
               </tbody>
             </table>
           </div>
+        )}
+        {data.rows.length > 0 && (
+          <LoadMoreBar
+            shown={visibleCount}
+            total={data.rows.length}
+            label="seed products"
+            onLoadMore={loadMore}
+          />
         )}
       </Card>
     </div>

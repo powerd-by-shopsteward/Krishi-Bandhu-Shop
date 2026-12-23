@@ -13,11 +13,13 @@ import {
   Input,
   Label,
   LoadingState,
+  LoadMoreBar,
   Modal,
   PageHeader,
   ReportActions,
   Select,
   useViewMode,
+  useVisibleCount,
   ViewToggle,
 } from '../components/ui/Primitives.tsx';
 
@@ -99,18 +101,25 @@ export function CustomerFormModal({
 
 export function CustomersPage() {
   const { settings, toast, confirmAction } = useApp();
-  const [customers, setCustomers] = useState<Customer[]>([]);
-  const [summary, setSummary] = useState({ count: 0, totalBought: 0, totalPaid: 0, totalDue: 0 });
-  const [loading, setLoading] = useState(true);
+  const cached = api.peek<{
+    customers: Customer[];
+    summary: { count: number; totalBought: number; totalPaid: number; totalDue: number };
+  }>('/api/customers');
+  const [customers, setCustomers] = useState<Customer[]>(() => cached?.customers || []);
+  const [summary, setSummary] = useState(
+    () => cached?.summary || { count: 0, totalBought: 0, totalPaid: 0, totalDue: 0 }
+  );
+  const [loading, setLoading] = useState(() => !cached);
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState('name');
   const [filter, setFilter] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [viewMode, setViewMode] = useViewMode('customers', 'list');
+  const { visibleCount, loadMore } = useVisibleCount(`${search}|${sortBy}|${filter}`);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!api.peek('/api/customers')) setLoading(true);
     try {
       const res = await api.get<{
         customers: Customer[];
@@ -257,8 +266,9 @@ export function CustomersPage() {
           />
         </Card>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {filtered.map((c) => (
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {filtered.slice(0, visibleCount).map((c) => (
             <Card
               key={c.id}
               onClick={() => {
@@ -318,7 +328,16 @@ export function CustomersPage() {
                 </div>
               </div>
             </Card>
-          ))}
+            ))}
+          </div>
+          <Card className="p-0 overflow-hidden">
+            <LoadMoreBar
+              shown={visibleCount}
+              total={filtered.length}
+              label="customers"
+              onLoadMore={loadMore}
+            />
+          </Card>
         </div>
       ) : (
         <Card className="p-0 overflow-hidden">
@@ -335,7 +354,7 @@ export function CustomersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {filtered.map((c) => (
+                {filtered.slice(0, visibleCount).map((c) => (
                   <tr
                     key={c.id}
                     onClick={() => {
@@ -397,6 +416,12 @@ export function CustomersPage() {
               </tbody>
             </table>
           </div>
+          <LoadMoreBar
+            shown={visibleCount}
+            total={filtered.length}
+            label="customers"
+            onLoadMore={loadMore}
+          />
         </Card>
       )}
 

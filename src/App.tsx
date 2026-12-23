@@ -23,7 +23,6 @@ import { PnLPage } from './pages/PnLPage.tsx';
 import { MarginPage } from './pages/MarginPage.tsx';
 import { ShopHealthPage } from './pages/ShopHealthPage.tsx';
 import { ReportsPage } from './pages/ReportsPage.tsx';
-import { ImportPage } from './pages/ImportPage.tsx';
 import { MyShopPage } from './pages/MyShopPage.tsx';
 
 function parseHash(rawHash: string): { path: string; params: URLSearchParams } {
@@ -106,7 +105,6 @@ function AppRouter() {
   else if (path === '/margin') page = <MarginPage />;
   else if (path === '/shop-health') page = <ShopHealthPage />;
   else if (path === '/reports') page = <ReportsPage />;
-  else if (path === '/import') page = <ImportPage />;
   else if (path === '/myshop') page = <MyShopPage />;
 
   return (
