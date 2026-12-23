@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { ArrowLeft, Copy, FileDown, MessageCircle, Printer, Share2, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bluetooth, Copy, FileDown, MessageCircle, Printer, Share2, Trash2, Usb, X } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { downloadInvoice58mmPdf, printReport } from '../lib/reports.ts';
+import { buildEscPosInvoiceBytes, getConnectedBluetoothName, isBluetoothSupported, isSerialSupported, printViaBluetooth, printViaSerial } from '../lib/escpos.ts';
 import { buildEscPosInvoiceText, printThermal58mm, shareElementAsImage } from '../lib/printer.ts';
 import {
   buildInvoiceWhatsAppMessage,
@@ -32,6 +33,8 @@ export function InvoiceViewPage({
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [qrUrl, setQrUrl] = useState('');
   const [loading, setLoading] = useState(true);
+  const [btPrinting, setBtPrinting] = useState(false);
+  const [showBtHelp, setShowBtHelp] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -69,6 +72,47 @@ export function InvoiceViewPage({
     if (!invoice) return;
     void printThermal58mm(settings, invoice, items, customer, qrUrl);
   }, [settings, invoice, items, customer, qrUrl]);
+
+  const handlePrintBluetooth = useCallback(async () => {
+    if (!invoice || btPrinting) return;
+    if (!isBluetoothSupported()) {
+      setShowBtHelp(true);
+      return;
+    }
+    setBtPrinting(true);
+    try {
+      const bytes = await buildEscPosInvoiceBytes(settings, invoice, items, customer, qrUrl);
+      const name = await printViaBluetooth(bytes);
+      toast(`Printed to ${name}`, 'success');
+      setShowBtHelp(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Bluetooth print failed';
+      if (!/cancel|abort|chosen/i.test(msg)) {
+        toast(msg, 'error');
+        setShowBtHelp(true);
+      }
+    } finally {
+      setBtPrinting(false);
+    }
+  }, [invoice, btPrinting, settings, items, customer, qrUrl, toast]);
+
+  const handlePrintSerial = useCallback(async () => {
+    if (!invoice || btPrinting) return;
+    setBtPrinting(true);
+    try {
+      const bytes = await buildEscPosInvoiceBytes(settings, invoice, items, customer, qrUrl);
+      await printViaSerial(bytes);
+      toast('Sent to thermal printer', 'success');
+      setShowBtHelp(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'COM/USB print failed';
+      if (!/cancel|abort|no port selected/i.test(msg)) {
+        toast(msg, 'error');
+      }
+    } finally {
+      setBtPrinting(false);
+    }
+  }, [invoice, btPrinting, settings, items, customer, qrUrl, toast]);
 
   useEffect(() => {
     if (!loading && invoice && autoPrint) {
@@ -195,7 +239,17 @@ export function InvoiceViewPage({
                 <ArrowLeft className="w-3.5 h-3.5" />
                 Back
               </Button>
-              <Button variant="primary" size="sm" onClick={handlePrint58mm}>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void handlePrintBluetooth()}
+                disabled={btPrinting}
+                title={getConnectedBluetoothName() ? `Connected: ${getConnectedBluetoothName()}` : 'Print directly to 58mm Bluetooth thermal printer'}
+              >
+                <Bluetooth className="w-3.5 h-3.5" />
+                {btPrinting ? 'Printing...' : 'BT Print'}
+              </Button>
+              <Button variant="secondary" size="sm" onClick={handlePrint58mm}>
                 <Printer className="w-3.5 h-3.5" />
                 58mm Print
               </Button>
@@ -363,6 +417,72 @@ export function InvoiceViewPage({
           </div>
         </div>
       </div>
+
+      {showBtHelp && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label="58mm Bluetooth printer options"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-white border border-slate-200 shadow-xl p-5 text-slate-900">
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <div>
+                <h2 className="text-base font-semibold">Print to 58mm Bluetooth Printer</h2>
+                <p className="text-xs text-slate-600 mt-1">
+                  {isBluetoothSupported()
+                    ? 'Choose how your thermal printer is connected.'
+                    : 'Your browser has direct Bluetooth turned off (common in Brave). Use Google Chrome or Microsoft Edge for one-click Bluetooth printing.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBtHelp(false)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {isBluetoothSupported() && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void handlePrintBluetooth()}
+                  disabled={btPrinting}
+                >
+                  <Bluetooth className="w-3.5 h-3.5" />
+                  Connect Bluetooth (BLE)
+                </Button>
+              )}
+              {isSerialSupported() && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void handlePrintSerial()}
+                  disabled={btPrinting}
+                >
+                  <Usb className="w-3.5 h-3.5" />
+                  Classic Bluetooth COM / USB
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setShowBtHelp(false);
+                  handlePrint58mm();
+                }}
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Open System Print Dialog
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

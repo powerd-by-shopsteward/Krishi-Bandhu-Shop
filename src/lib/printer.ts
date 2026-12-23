@@ -472,6 +472,18 @@ export async function printThermal58mm(
   await waitForIframeImages(doc);
   await new Promise((r) => setTimeout(r, 80));
 
+  // Measure rendered receipt height and inject an explicit Portrait 58mm page height
+  // so Chrome/Brave/Edge stops falling back to Landscape letter/A4 preview.
+  const receiptEl = doc.querySelector('.receipt') as HTMLElement | null;
+  if (receiptEl) {
+    const pxHeight = receiptEl.getBoundingClientRect().height || receiptEl.scrollHeight || 360;
+    const heightMm = Math.max(80, Math.ceil((pxHeight * 25.4) / 96) + 8);
+    const pageStyle = doc.createElement('style');
+    pageStyle.textContent = `@page { size: 58mm ${heightMm}mm; margin: 0mm; }`;
+    doc.head.appendChild(pageStyle);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  }
+
   frame.contentWindow.focus();
   frame.contentWindow.print();
 
