@@ -256,112 +256,263 @@ export function downloadPdfReport(
   doc.save(`${title.replace(/\s+/g, '_')}.pdf`);
 }
 
-/** Generates a 58mm thermal-format PDF invoice with UPI QR code when due > 0. */
+function detectImageFormat(dataUrl: string): 'PNG' | 'JPEG' | 'WEBP' {
+  const m = /^data:image\/(png|jpe?g|webp)/i.exec(dataUrl.trim());
+  if (!m) return 'PNG';
+  const sub = m[1].toLowerCase();
+  if (sub === 'jpeg' || sub === 'jpg') return 'JPEG';
+  if (sub === 'webp') return 'WEBP';
+  return 'PNG';
+}
+
+async function normalizeLogoForPdf(logoUrl: string): Promise<{ dataUrl: string; format: 'PNG' | 'JPEG'; w: number; h: number } | null> {
+  const src = logoUrl.trim();
+  if (!src) return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    if (!/^data:/i.test(src)) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      try {
+        const natW = img.naturalWidth || 200;
+        const natH = img.naturalHeight || 200;
+        const ratio = natH > 0 ? natW / natH : 1;
+        const maxW = 26;
+        const maxH = 16;
+        let w = maxW;
+        let h = w / ratio;
+        if (h > maxH) {
+          h = maxH;
+          w = h * ratio;
+        }
+        const scale = Math.min(1, 600 / Math.max(natW, natH));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(natW * scale));
+        canvas.height = Math.max(1, Math.round(natH * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ dataUrl: src, format: detectImageFormat(src) === 'JPEG' ? 'JPEG' : 'PNG', w, h });
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve({ dataUrl: canvas.toDataURL('image/png'), format: 'PNG', w, h });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+/** Generates a 58mm thermal-format PDF invoice with crisp monochrome layout, shop logo, and UPI QR code when due > 0. */
 export async function downloadInvoice58mmPdf(
   settings: ShopSettings,
   inv: Invoice,
   items: InvoiceItem[],
   cust: Customer | null
 ): Promise<void> {
-  const doc = new jsPDF({ unit: 'mm', format: [58, 220] });
   const w = 58;
-  let y = 6;
-  if (settings.logo) {
+  const side = 3;
+  const hasQr = Number(inv.due) > 0 && Boolean(settings.upi);
+  const logoInfo = settings.logo ? await normalizeLogoForPdf(settings.logo) : null;
+
+  // Estimate height generously first, then measure exact height on a scratch doc
+  const estimatedHeight = Math.max(
+    110,
+    70 +
+      (logoInfo ? logoInfo.h + 4 : 0) +
+      items.length * 10 +
+      (Number(inv.discount) > 0 ? 5 : 0) +
+      (inv.notes ? 10 : 0) +
+      (hasQr ? 44 : 0)
+  );
+
+  const doc = new jsPDF({ unit: 'mm', format: [w, estimatedHeight] });
+  let y = 5;
+
+  if (logoInfo) {
     try {
-      doc.addImage(settings.logo, 'PNG', (w - 16) / 2, y, 16, 16);
-      y += 18;
+      doc.addImage(logoInfo.dataUrl, logoInfo.format, (w - logoInfo.w) / 2, y, logoInfo.w, logoInfo.h);
+      y += logoInfo.h + 3;
     } catch {
-      // ignore
+      // ignore invalid logo
     }
   }
-  doc.setFontSize(10.5);
+
+  doc.setTextColor(0, 0, 0);
+  doc.setFontSize(11);
   doc.setFont('helvetica', 'bold');
-  doc.text(settings.shop_name, w / 2, y, { align: 'center' });
-  y += 4.5;
-  doc.setFontSize(6.5);
+  const shopLines = doc.splitTextToSize(settings.shop_name, w - side * 2) as string[];
+  doc.text(shopLines, w / 2, y, { align: 'center' });
+  y += shopLines.length * 4.2 + 0.5;
+
+  doc.setFontSize(6.8);
   doc.setFont('helvetica', 'normal');
-  doc.text(settings.owner_name, w / 2, y, { align: 'center' });
-  y += 3;
-  doc.text(settings.address, w / 2, y, { align: 'center', maxWidth: w - 6 });
-  y += 5;
+  if (settings.owner_name) {
+    doc.text(settings.owner_name, w / 2, y, { align: 'center' });
+    y += 3.1;
+  }
+  if (settings.address) {
+    const addrLines = doc.splitTextToSize(settings.address, w - side * 2) as string[];
+    doc.text(addrLines, w / 2, y, { align: 'center' });
+    y += addrLines.length * 2.9;
+  }
   if (settings.phone) {
     doc.text(`Ph: ${settings.phone}`, w / 2, y, { align: 'center' });
     y += 3;
   }
-  doc.text(`License: ${settings.license}`, w / 2, y, { align: 'center' });
-  y += 4;
-  doc.line(3, y, w - 3, y);
-  y += 4;
-  doc.setFontSize(7.5);
-  doc.text(`Invoice: ${inv.invoice_no}`, 3, y);
-  y += 3.5;
-  doc.text(`Date: ${txDateTime(inv as unknown as Record<string, unknown>, 'invoice_date')}`, 3, y);
-  y += 3.5;
-  doc.text(`Customer: ${cust?.name || 'Walk-in'}`, 3, y);
-  y += 5;
+  if (settings.license) {
+    doc.text(`Lic: ${settings.license}`, w / 2, y, { align: 'center' });
+    y += 3;
+  }
 
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineDashPattern([1, 1], 0);
+  doc.line(side, y, w - side, y);
+  doc.setLineDashPattern([], 0);
+  y += 3.5;
+
+  doc.setFontSize(7.2);
+  doc.text(`Invoice:`, side, y);
+  doc.setFont('helvetica', 'bold');
+  doc.text(inv.invoice_no, w - side, y, { align: 'right' });
+  y += 3.3;
+
+  doc.setFont('helvetica', 'normal');
+  doc.text(`Date:`, side, y);
+  doc.text(txDateTime(inv as unknown as Record<string, unknown>, 'invoice_date'), w - side, y, { align: 'right' });
+  y += 3.3;
+
+  doc.text(`Customer:`, side, y);
+  const custLines = doc.splitTextToSize(cust?.name || 'Walk-in', w - side * 2 - 14) as string[];
+  doc.text(custLines, w - side, y, { align: 'right' });
+  y += custLines.length * 3.1;
+  if (cust?.phone) {
+    doc.text(`Phone:`, side, y);
+    doc.text(cust.phone, w - side, y, { align: 'right' });
+    y += 3.1;
+  }
+
+  y += 0.5;
   autoTable(doc, {
     startY: y,
-    head: [['Item', 'Qty', 'Rate', 'Amt']],
-    body: items.map((it) => [
-      productLineLabel(it),
-      formatInvoiceQty(it.qty, it.unit),
-      Number(it.price).toFixed(2),
-      Number(it.total).toFixed(2),
-    ]),
-    theme: 'grid',
-    styles: { fontSize: 6.5, cellPadding: 1.2 },
-    headStyles: { fillColor: [21, 128, 61], textColor: 255, fontSize: 6.5 },
-    margin: { left: 2, right: 2 },
+    head: [['Item', 'Qty', 'Amt']],
+    body: items.length
+      ? items.map((it) => [
+          `${productLineLabel(it)}\n@ ${Number(it.price).toFixed(2)}`,
+          formatInvoiceQty(it.qty, it.unit),
+          Number(it.total).toFixed(2),
+        ])
+      : [[inv.notes || 'Balance adjustment entry', '-', Number(inv.total).toFixed(2)]],
+    theme: 'plain',
+    styles: {
+      fontSize: 6.8,
+      cellPadding: { top: 1.1, right: 0.6, bottom: 1.1, left: 0.6 },
+      textColor: [0, 0, 0],
+      lineColor: [0, 0, 0],
+      overflow: 'linebreak',
+    },
+    headStyles: {
+      fontStyle: 'bold',
+      fontSize: 6.8,
+      textColor: [0, 0, 0],
+      lineWidth: { top: 0.2, bottom: 0.3 },
+      lineColor: [0, 0, 0],
+    },
+    columnStyles: {
+      0: { cellWidth: 28 },
+      1: { cellWidth: 11, halign: 'right' },
+      2: { cellWidth: 13, halign: 'right' },
+    },
+    margin: { left: side, right: side },
   });
   const lastY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY;
-  y = (lastY || y) + 4;
+  y = (lastY || y) + 2;
 
-  doc.setFontSize(7.5);
-  doc.text(`Subtotal: Rs.${formatInrNumber(inv.subtotal)}`, w - 3, y, { align: 'right' });
+  doc.setLineDashPattern([1, 1], 0);
+  doc.line(side, y, w - side, y);
+  doc.setLineDashPattern([], 0);
   y += 3.5;
-  if (Number(inv.discount) > 0) {
-    doc.text(`Discount: -Rs.${formatInrNumber(inv.discount)}`, w - 3, y, { align: 'right' });
-    y += 3.5;
-  }
-  doc.setFont('helvetica', 'bold');
-  doc.text(`Total: Rs.${formatInrNumber(inv.total)}`, w - 3, y, { align: 'right' });
-  y += 3.5;
+
+  doc.setFontSize(7.2);
   doc.setFont('helvetica', 'normal');
-  doc.text(`Paid: Rs.${formatInrNumber(inv.paid)}`, w - 3, y, { align: 'right' });
-  y += 3.5;
-  doc.text(`Due: Rs.${formatInrNumber(inv.due)}`, w - 3, y, { align: 'right' });
-  y += 5;
+  doc.text('Subtotal:', side, y);
+  doc.text(`Rs.${formatInrNumber(inv.subtotal)}`, w - side, y, { align: 'right' });
+  y += 3.4;
 
-  if (Number(inv.due) > 0 && settings.upi) {
-    doc.line(3, y, w - 3, y);
-    y += 4;
-    doc.setFontSize(7.5);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Pay via UPI', w / 2, y, { align: 'center' });
-    y += 3.5;
+  if (Number(inv.discount) > 0) {
+    doc.text('Discount:', side, y);
+    doc.text(`-Rs.${formatInrNumber(inv.discount)}`, w - side, y, { align: 'right' });
+    y += 3.4;
+  }
+
+  doc.line(side, y - 1.5, w - side, y - 1.5);
+  y += 1.5;
+  doc.setFontSize(8.8);
+  doc.setFont('helvetica', 'bold');
+  doc.text('TOTAL:', side, y);
+  doc.text(`Rs.${formatInrNumber(inv.total)}`, w - side, y, { align: 'right' });
+  y += 4;
+
+  doc.setFontSize(7.4);
+  doc.setFont('helvetica', 'normal');
+  doc.text('Paid:', side, y);
+  doc.text(`Rs.${formatInrNumber(inv.paid)}`, w - side, y, { align: 'right' });
+  y += 3.5;
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Balance Due:', side, y);
+  doc.text(`Rs.${formatInrNumber(inv.due)}`, w - side, y, { align: 'right' });
+  y += 4.5;
+
+  if (inv.notes) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.5);
-    doc.text(`UPI: ${settings.upi}`, w / 2, y, { align: 'center' });
-    y += 3;
-    doc.text(`Amount: ${formatRupees(inv.due).replace('₹', 'Rs.')}`, w / 2, y, { align: 'center' });
-    y += 3;
+    const noteLines = doc.splitTextToSize(`Note: ${inv.notes}`, w - side * 2) as string[];
+    doc.text(noteLines, side, y);
+    y += noteLines.length * 2.9 + 1.5;
+  }
+
+  if (hasQr) {
+    doc.setLineDashPattern([1, 1], 0);
+    doc.line(side, y, w - side, y);
+    doc.setLineDashPattern([], 0);
+    y += 3.5;
+    doc.setFontSize(7.2);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Scan to Pay via UPI', w / 2, y, { align: 'center' });
+    y += 2.5;
     try {
       const qr = await QRCode.toDataURL(buildUpiLink(settings, Number(inv.due), `Invoice ${inv.invoice_no}`), {
-        margin: 0,
-        width: 180,
+        margin: 1,
+        width: 220,
       });
-      doc.addImage(qr, 'PNG', (w - 30) / 2, y, 30, 30);
-      y += 33;
-      doc.setFontSize(5.5);
-      doc.text('Scan with any UPI app', w / 2, y, { align: 'center' });
-      y += 3.5;
+      doc.addImage(qr, 'PNG', (w - 28) / 2, y, 28, 28);
+      y += 30.5;
     } catch {
       // ignore QR failure
     }
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.4);
+    doc.text(settings.upi, w / 2, y, { align: 'center' });
+    y += 3;
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Due: Rs.${formatInrNumber(inv.due)}`, w / 2, y, { align: 'center' });
+    y += 4;
   }
-  doc.setFontSize(6.5);
+
+  doc.setLineDashPattern([1, 1], 0);
+  doc.line(side, y, w - side, y);
+  doc.setLineDashPattern([], 0);
+  y += 3.5;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.8);
   doc.text('Thank you! Visit again.', w / 2, y, { align: 'center' });
+
   doc.save(`${inv.invoice_no}.pdf`);
 }
 

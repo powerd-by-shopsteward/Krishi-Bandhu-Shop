@@ -418,12 +418,20 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
 
   async function deleteSupplier() {
     if (!supplier) return;
-    const ok = await confirmAction({
-      title: 'Delete supplier',
-      message: `Delete "${supplier.name}" and all related bills/payments?`,
+    const first = await confirmAction({
+      title: 'Delete supplier (1 of 2)',
+      message: `Are you sure you want to delete "${supplier.name}" and all related bills and payments?`,
+      confirmLabel: 'Continue',
       destructive: true,
     });
-    if (!ok) return;
+    if (!first) return;
+    const second = await confirmAction({
+      title: 'Final confirmation (2 of 2)',
+      message: `This cannot be undone. Permanently delete supplier "${supplier.name}" now?`,
+      confirmLabel: 'Yes, Delete Permanently',
+      destructive: true,
+    });
+    if (!second) return;
     try {
       await api.del(`/api/suppliers/${supplier.id}`);
       toast('Supplier deleted', 'success');
@@ -509,6 +517,7 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
             />
             <Button variant="danger" size="sm" onClick={() => void deleteSupplier()}>
               <Trash2 className="w-3.5 h-3.5" />
+              Delete
             </Button>
           </>
         }

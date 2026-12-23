@@ -121,7 +121,24 @@ export function AppShell({
   currentHash: string;
   children: React.ReactNode;
 }) {
-  const { settings, lang, calcOpen, setCalcOpen, logout } = useApp();
+  const { settings, lang, calcOpen, setCalcOpen, logout, confirmAction } = useApp();
+
+  async function handleLogout() {
+    const first = await confirmAction({
+      title: 'Sign out (1 of 2)',
+      message: `Are you sure you want to sign out of ${settings.shop_name}?`,
+      confirmLabel: 'Continue',
+    });
+    if (!first) return;
+    const second = await confirmAction({
+      title: 'Confirm sign out (2 of 2)',
+      message: 'Please confirm again to log out now.',
+      confirmLabel: 'Yes, Sign out',
+      destructive: true,
+    });
+    if (!second) return;
+    await logout();
+  }
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('kb_sidebar_collapsed') === 'true';
@@ -232,7 +249,7 @@ export function AppShell({
         <div className="pt-3 mt-3 border-t border-white/15 dark:border-neutral-800">
           <button
             type="button"
-            onClick={() => void logout()}
+            onClick={() => void handleLogout()}
             title={collapsed ? translate(lang, 'logout') : undefined}
             aria-label={translate(lang, 'logout')}
             className={`w-full flex items-center justify-center gap-2 rounded-xl text-xs font-medium text-emerald-100 dark:text-neutral-300 bg-white/10 dark:bg-neutral-900 hover:bg-red-600 hover:text-white dark:hover:bg-red-600/90 cursor-pointer transition-all duration-150 ${
@@ -275,7 +292,7 @@ export function AppShell({
             </button>
             <button
               type="button"
-              onClick={() => void logout()}
+              onClick={() => void handleLogout()}
               aria-label="Sign out"
               className="w-9 h-9 rounded-lg bg-white/10 hover:bg-red-600 text-emerald-100 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
             >

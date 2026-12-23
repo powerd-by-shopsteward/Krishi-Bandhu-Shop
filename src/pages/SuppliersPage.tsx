@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
@@ -162,7 +162,7 @@ export function SupplierFormModal({
 }
 
 export function SuppliersPage() {
-  const { settings, toast } = useApp();
+  const { settings, toast, confirmAction } = useApp();
   const [suppliers, setSuppliers] = useState<SupplierWithTotals[]>([]);
   const [summary, setSummary] = useState({ count: 0, totalPurchase: 0, totalPaid: 0, totalDue: 0 });
   const [loading, setLoading] = useState(true);
@@ -189,6 +189,30 @@ export function SuppliersPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function deleteSupplier(s: SupplierWithTotals) {
+    const first = await confirmAction({
+      title: 'Delete supplier (1 of 2)',
+      message: `Are you sure you want to delete "${s.name}" and all related bills and payments?`,
+      confirmLabel: 'Continue',
+      destructive: true,
+    });
+    if (!first) return;
+    const second = await confirmAction({
+      title: 'Final confirmation (2 of 2)',
+      message: `This cannot be undone. Permanently delete supplier "${s.name}" now?`,
+      confirmLabel: 'Yes, Delete Permanently',
+      destructive: true,
+    });
+    if (!second) return;
+    try {
+      await api.del(`/api/suppliers/${s.id}`);
+      toast('Supplier deleted', 'success');
+      await load();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Delete failed', 'error');
+    }
+  }
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -297,6 +321,7 @@ export function SuppliersPage() {
                   <th className="text-right px-4 py-3 font-medium">Purchase</th>
                   <th className="text-right px-4 py-3 font-medium">Paid</th>
                   <th className="text-right px-4 py-3 font-medium">Due</th>
+                  <th className="text-right px-4 py-3 font-medium w-14"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
@@ -339,6 +364,18 @@ export function SuppliersPage() {
                     >
                       {formatRupees(s.totals.total_due)}
                     </td>
+                    <td className="px-3 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        title={`Delete ${s.name}`}
+                        aria-label={`Delete ${s.name}`}
+                        className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                        onClick={() => void deleteSupplier(s)}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -367,9 +404,23 @@ export function SuppliersPage() {
                       </p>
                     )}
                   </div>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
-                    {s.category || 'Other'}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {s.category || 'Other'}
+                    </span>
+                    <button
+                      type="button"
+                      title={`Delete ${s.name}`}
+                      aria-label={`Delete ${s.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void deleteSupplier(s);
+                      }}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/40 cursor-pointer transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
                 {s.phone && (
                   <p className="text-xs text-slate-600 dark:text-slate-300 mt-2">{s.phone}</p>

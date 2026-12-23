@@ -127,8 +127,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const resolveConfirm = useCallback(
     (ok: boolean) => {
       if (confirmState) {
-        confirmState.resolve(ok);
+        const current = confirmState;
         setConfirmState(null);
+        current.resolve(ok);
       }
     },
     [confirmState]

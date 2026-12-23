@@ -147,6 +147,339 @@ export function buildEscPosStatementText(
   return lines.join('\n') + '\n\n\n';
 }
 
+function escapeHtml(s: string | number | null | undefined): string {
+  return String(s ?? '').replace(/[&<>"']/g, (c) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] || c)
+  );
+}
+
+function waitForIframeImages(doc: Document, timeoutMs = 4000): Promise<void> {
+  const imgs = Array.from(doc.querySelectorAll('img'));
+  if (imgs.length === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const timer = window.setTimeout(finish, timeoutMs);
+    Promise.all(
+      imgs.map(
+        (img) =>
+          new Promise<void>((res) => {
+            if (img.complete && img.naturalWidth > 0) {
+              res();
+              return;
+            }
+            img.addEventListener('load', () => res(), { once: true });
+            img.addEventListener('error', () => res(), { once: true });
+          })
+      )
+    ).then(() => {
+      window.clearTimeout(timer);
+      finish();
+    });
+  });
+}
+
+/**
+ * Prints a crisp, pure-monochrome 58mm thermal receipt via an isolated hidden iframe.
+ * Guarantees the shop logo and UPI QR code finish loading before invoking the print dialog,
+ * and avoids the blank-page / dark-mode / clipping issues of window.print() on the app shell.
+ */
+export async function printThermal58mm(
+  settings: ShopSettings,
+  inv: Invoice,
+  items: InvoiceItem[],
+  cust: Customer | null,
+  qrDataUrl?: string
+): Promise<void> {
+  const rawLogo = (settings.logo || '').trim();
+  const hasLogo = Boolean(rawLogo);
+  const logoSrc = hasLogo
+    ? /^data:/i.test(rawLogo)
+      ? rawLogo
+      : (() => {
+          try {
+            return new URL(rawLogo, window.location.href).href;
+          } catch {
+            return rawLogo;
+          }
+        })()
+    : '';
+  const dateLabel = txDateTime(inv as unknown as Record<string, unknown>, 'invoice_date');
+
+  const itemsHtml =
+    items.length === 0
+      ? `<tr><td colspan="3" class="empty">${escapeHtml(inv.notes || 'Balance adjustment entry')}</td></tr>`
+      : items
+          .map(
+            (it) => `<tr>
+              <td class="col-item">
+                <div class="item-name">${escapeHtml(productLineLabel(it))}</div>
+                <div class="item-rate">@ Rs.${Number(it.price).toFixed(2)}</div>
+              </td>
+              <td class="col-qty">${escapeHtml(formatInvoiceQty(it.qty, it.unit))}</td>
+              <td class="col-amt">${Number(it.total).toFixed(2)}</td>
+            </tr>`
+          )
+          .join('');
+
+  const discountHtml =
+    Number(inv.discount) > 0
+      ? `<div class="row"><span>Discount:</span><span>-Rs.${escapeHtml(formatInrNumber(inv.discount))}</span></div>`
+      : '';
+
+  const notesHtml = inv.notes
+    ? `<div class="notes">Note: ${escapeHtml(inv.notes)}</div>`
+    : '';
+
+  const qrHtml =
+    qrDataUrl && Number(inv.due) > 0
+      ? `<div class="qr-block">
+          <div class="qr-title">Scan to Pay via UPI</div>
+          <img class="qr-img" src="${qrDataUrl}" alt="UPI QR" />
+          ${settings.upi ? `<div class="qr-upi">${escapeHtml(settings.upi)}</div>` : ''}
+          <div class="qr-amt">Due: Rs.${escapeHtml(formatInrNumber(inv.due))}</div>
+        </div>`
+      : '';
+
+  const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(inv.invoice_no)}</title>
+  <style>
+    @page {
+      size: 58mm auto;
+      margin: 0mm;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    html, body {
+      width: 58mm;
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #000000;
+      font-family: 'Courier New', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 9.5px;
+      line-height: 1.32;
+    }
+    .receipt {
+      width: 52mm;
+      margin: 0 auto;
+      padding: 2mm 1mm 7mm;
+    }
+    .center { text-align: center; }
+    .logo {
+      display: block;
+      max-width: 34mm;
+      max-height: 18mm;
+      width: auto;
+      height: auto;
+      margin: 0 auto 2mm;
+      object-fit: contain;
+      filter: grayscale(100%) contrast(1.35);
+    }
+    .shop-name {
+      font-size: 13px;
+      font-weight: 900;
+      letter-spacing: 0.2px;
+      margin-bottom: 0.6mm;
+      word-wrap: break-word;
+    }
+    .meta-line {
+      font-size: 8.5px;
+      word-wrap: break-word;
+    }
+    .divider {
+      border-top: 1px dashed #000000;
+      margin: 2mm 0;
+    }
+    .divider-solid {
+      border-top: 1.2px solid #000000;
+      margin: 1.6mm 0;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 2mm;
+      font-size: 9px;
+      margin-bottom: 0.6mm;
+      font-variant-numeric: tabular-nums;
+    }
+    .row .val {
+      text-align: right;
+      font-weight: 700;
+      word-break: break-word;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 8.8px;
+      font-variant-numeric: tabular-nums;
+    }
+    thead th {
+      border-bottom: 1px solid #000000;
+      padding: 1mm 0;
+      font-weight: 900;
+      text-align: left;
+    }
+    thead th.col-qty,
+    thead th.col-amt { text-align: right; }
+    tbody td {
+      padding: 1.1mm 0;
+      vertical-align: top;
+      border-bottom: 0.5px dotted #000000;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    .col-item { width: 54%; padding-right: 1mm; word-wrap: break-word; }
+    .item-name { font-weight: 700; }
+    .item-rate { font-size: 8px; }
+    .col-qty { width: 22%; text-align: right; white-space: nowrap; }
+    .col-amt { width: 24%; text-align: right; white-space: nowrap; font-weight: 700; }
+    .empty { text-align: center; padding: 2mm 0; font-style: italic; }
+    .total-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 900;
+      margin: 1mm 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .due-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      font-weight: 900;
+      margin-top: 0.6mm;
+      font-variant-numeric: tabular-nums;
+    }
+    .notes {
+      border-top: 1px dashed #000000;
+      margin-top: 2mm;
+      padding-top: 1.5mm;
+      font-size: 8.5px;
+      word-wrap: break-word;
+    }
+    .qr-block {
+      border-top: 1px dashed #000000;
+      margin-top: 2mm;
+      padding-top: 2mm;
+      text-align: center;
+    }
+    .qr-title { font-weight: 900; font-size: 9px; margin-bottom: 1mm; }
+    .qr-img {
+      display: block;
+      width: 30mm;
+      height: 30mm;
+      margin: 0 auto 1mm;
+      image-rendering: pixelated;
+    }
+    .qr-upi { font-size: 8px; word-break: break-all; }
+    .qr-amt { font-size: 9.5px; font-weight: 900; margin-top: 0.5mm; }
+    .footer {
+      border-top: 1px dashed #000000;
+      margin-top: 2.5mm;
+      padding-top: 1.8mm;
+      text-align: center;
+      font-size: 8.8px;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="receipt">
+    <div class="center">
+      ${hasLogo ? `<img class="logo" src="${escapeHtml(logoSrc)}" alt="Logo" />` : ''}
+      <div class="shop-name">${escapeHtml(settings.shop_name)}</div>
+      ${settings.owner_name ? `<div class="meta-line">${escapeHtml(settings.owner_name)}</div>` : ''}
+      ${settings.address ? `<div class="meta-line">${escapeHtml(settings.address)}</div>` : ''}
+      ${settings.phone ? `<div class="meta-line">Ph: ${escapeHtml(settings.phone)}</div>` : ''}
+      ${settings.license ? `<div class="meta-line">Lic: ${escapeHtml(settings.license)}</div>` : ''}
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="row"><span>Invoice:</span><span class="val">${escapeHtml(inv.invoice_no)}</span></div>
+    <div class="row"><span>Date:</span><span class="val">${escapeHtml(dateLabel)}</span></div>
+    <div class="row"><span>Customer:</span><span class="val">${escapeHtml(cust?.name || 'Walk-in')}</span></div>
+    ${cust?.phone ? `<div class="row"><span>Phone:</span><span class="val">${escapeHtml(cust.phone)}</span></div>` : ''}
+
+    <div class="divider"></div>
+
+    <table>
+      <thead>
+        <tr>
+          <th class="col-item">Item</th>
+          <th class="col-qty">Qty</th>
+          <th class="col-amt">Amt</th>
+        </tr>
+      </thead>
+      <tbody>${itemsHtml}</tbody>
+    </table>
+
+    <div class="divider"></div>
+
+    <div class="row"><span>Subtotal:</span><span>Rs.${escapeHtml(formatInrNumber(inv.subtotal))}</span></div>
+    ${discountHtml}
+    <div class="divider-solid"></div>
+    <div class="total-row"><span>TOTAL:</span><span>Rs.${escapeHtml(formatInrNumber(inv.total))}</span></div>
+    <div class="row"><span>Paid:</span><span>Rs.${escapeHtml(formatInrNumber(inv.paid))}</span></div>
+    <div class="due-row"><span>Balance Due:</span><span>Rs.${escapeHtml(formatInrNumber(inv.due))}</span></div>
+
+    ${notesHtml}
+    ${qrHtml}
+
+    <div class="footer">Thank you! Visit again.</div>
+  </div>
+</body>
+</html>`;
+
+  const oldFrame = document.getElementById('kb-thermal-print-frame');
+  if (oldFrame) oldFrame.remove();
+
+  const frame = document.createElement('iframe');
+  frame.id = 'kb-thermal-print-frame';
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.position = 'fixed';
+  frame.style.right = '0';
+  frame.style.bottom = '0';
+  frame.style.width = '58mm';
+  frame.style.height = '0';
+  frame.style.border = '0';
+  frame.style.opacity = '0';
+  frame.style.pointerEvents = 'none';
+  document.body.appendChild(frame);
+
+  const doc = frame.contentDocument || frame.contentWindow?.document;
+  if (!doc || !frame.contentWindow) {
+    frame.remove();
+    window.print();
+    return;
+  }
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  await waitForIframeImages(doc);
+  await new Promise((r) => setTimeout(r, 80));
+
+  frame.contentWindow.focus();
+  frame.contentWindow.print();
+
+  window.setTimeout(() => {
+    frame.remove();
+  }, 60_000);
+}
+
 /** Triggers browser 58mm thermal print stylesheet. */
 export function triggerBrowserPrint(): void {
   window.print();

@@ -4,7 +4,7 @@ import { ArrowLeft, Copy, FileDown, MessageCircle, Printer, Share2, Trash2 } fro
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { downloadInvoice58mmPdf, printReport } from '../lib/reports.ts';
-import { buildEscPosInvoiceText, shareElementAsImage, triggerBrowserPrint } from '../lib/printer.ts';
+import { buildEscPosInvoiceText, printThermal58mm, shareElementAsImage } from '../lib/printer.ts';
 import {
   buildInvoiceWhatsAppMessage,
   buildUpiLink,
@@ -65,12 +65,17 @@ export function InvoiceViewPage({
     void load();
   }, [load]);
 
+  const handlePrint58mm = useCallback(() => {
+    if (!invoice) return;
+    void printThermal58mm(settings, invoice, items, customer, qrUrl);
+  }, [settings, invoice, items, customer, qrUrl]);
+
   useEffect(() => {
     if (!loading && invoice && autoPrint) {
-      const t = setTimeout(() => triggerBrowserPrint(), 350);
+      const t = setTimeout(() => handlePrint58mm(), 350);
       return () => clearTimeout(t);
     }
-  }, [loading, invoice, autoPrint]);
+  }, [loading, invoice, autoPrint, handlePrint58mm]);
 
   async function handleCopyText() {
     if (!invoice) return;
@@ -190,7 +195,7 @@ export function InvoiceViewPage({
                 <ArrowLeft className="w-3.5 h-3.5" />
                 Back
               </Button>
-              <Button variant="primary" size="sm" onClick={triggerBrowserPrint}>
+              <Button variant="primary" size="sm" onClick={handlePrint58mm}>
                 <Printer className="w-3.5 h-3.5" />
                 58mm Print
               </Button>
