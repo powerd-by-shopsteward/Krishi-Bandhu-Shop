@@ -22,6 +22,12 @@ export const customerSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(200),
   phone: z.string().max(30).optional().default(''),
   address: z.string().max(500).optional().default(''),
+  farmer_id: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || /^\d{11}$/.test(v), 'Farmer ID / Agristack ID must be exactly 11 digits')
+    .optional()
+    .default(''),
   joined_date: dateSchema,
   tx_time: z.string().max(10).optional().default(''),
 });

@@ -22,6 +22,7 @@ export interface Customer {
   name: string;
   phone: string;
   address: string;
+  farmer_id?: string;
   joined_date: string;
   tx_time: string;
   share_token: string;

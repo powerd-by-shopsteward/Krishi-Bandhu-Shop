@@ -668,7 +668,19 @@ app.post('/api/customers', requireAuth, async (req: AuthedRequest, res) => {
     return;
   }
   try {
-    const { data, error } = await req.sb!.from('customers').insert(parsed.data).select().single();
+    let { data, error } = await req.sb!.from('customers').insert(parsed.data).select().single();
+    if (error && /farmer_id/i.test(error.message)) {
+      if (parsed.data.farmer_id) {
+        res.status(400).json({
+          error:
+            "Your database needs the Farmer ID column first. Run: ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS farmer_id text DEFAULT ''; in Supabase SQL Editor.",
+        });
+        return;
+      }
+      const { farmer_id: _omit, ...withoutFarmer } = parsed.data;
+      void _omit;
+      ({ data, error } = await req.sb!.from('customers').insert(withoutFarmer).select().single());
+    }
     if (error) {
       res.status(400).json({ error: error.message });
       return;
@@ -690,12 +702,29 @@ app.put('/api/customers/:id', requireAuth, async (req: AuthedRequest, res) => {
     return;
   }
   try {
-    const { data, error } = await req
+    let { data, error } = await req
       .sb!.from('customers')
       .update(parsed.data)
       .eq('id', req.params.id)
       .select()
       .single();
+    if (error && /farmer_id/i.test(error.message)) {
+      if (parsed.data.farmer_id) {
+        res.status(400).json({
+          error:
+            "Your database needs the Farmer ID column first. Run: ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS farmer_id text DEFAULT ''; in Supabase SQL Editor.",
+        });
+        return;
+      }
+      const { farmer_id: _omit, ...withoutFarmer } = parsed.data;
+      void _omit;
+      ({ data, error } = await req
+        .sb!.from('customers')
+        .update(withoutFarmer)
+        .eq('id', req.params.id)
+        .select()
+        .single());
+    }
     if (error) {
       res.status(400).json({ error: error.message });
       return;
@@ -2309,7 +2338,7 @@ const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }
   {
     table: 'customers',
     columns: [
-      'id', 'name', 'phone', 'address', 'joined_date', 'tx_time',
+      'id', 'name', 'phone', 'address', 'farmer_id', 'joined_date', 'tx_time',
       'share_token', 'total_bought', 'total_paid', 'due', 'rating', 'created_at',
     ],
   },
@@ -2480,6 +2509,7 @@ app.post('/api/import/customers', requireAuth, async (req: AuthedRequest, res) =
         name: r.name,
         phone: r.phone ? String(r.phone) : '',
         address: r.address ? String(r.address) : '',
+        farmer_id: r.farmer_id ? String(r.farmer_id) : '',
         joined_date: r.joined_date || todayStr(),
         tx_time: r.tx_time || '',
       });

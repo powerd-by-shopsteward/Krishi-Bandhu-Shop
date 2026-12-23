@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronRight, X, Printer, FileDown, Plus, LayoutGrid, List } from 'lucide-react';
 import { todayStr } from '../../shared/formatters.ts';
 import { useApp } from '../../context/AppContext.tsx';
+import { GlobalSearchBar } from './GlobalSearch.tsx';
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'gold';
 type ButtonSize = 'sm' | 'md';
@@ -204,12 +205,13 @@ export function PageHeader({
         )}
       </div>
       <div className="flex items-center gap-2 flex-wrap shrink-0">
+        <GlobalSearchBar />
         <Button
           variant={calcOpen ? 'primary' : 'secondary'}
           size="sm"
-          onClick={() => setCalcOpen(!calcOpen)}
-          title="Calculator"
-          aria-label="Calculator"
+          onClick={() => setCalcOpen((prev) => !prev)}
+          title="Calculator (Alt+C)"
+          aria-label="Calculator (Alt+C)"
           className="hidden md:inline-flex !w-8 !h-8 !p-0"
         >
           <img

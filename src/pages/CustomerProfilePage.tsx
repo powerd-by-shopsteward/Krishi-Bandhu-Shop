@@ -212,6 +212,7 @@ export function CustomerProfilePage({ id }: { id: string }) {
         title={customer.name}
         subtitle={[
           customer.phone ? `Ph: ${customer.phone}` : '',
+          customer.farmer_id ? `Farmer ID: ${customer.farmer_id}` : '',
           customer.address || '',
           `Joined ${fmtDate(customer.joined_date)}`,
           `Rating ${customer.rating}`,

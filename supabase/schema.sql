@@ -29,6 +29,7 @@ create table if not exists public.customers (
   name text not null,
   phone text default '',
   address text default '',
+  farmer_id text default '',
   joined_date date not null default current_date,
   tx_time text default '',
   share_token text unique not null default encode(gen_random_bytes(10), 'hex'),
@@ -430,6 +431,7 @@ alter table public.supplier_invoices add column if not exists bill_mode text not
 alter table public.invoice_items add column if not exists cost_basis numeric(14,4);
 alter table public.invoice_items add column if not exists cogs_total numeric(14,2);
 alter table public.invoice_items add column if not exists batch_allocations jsonb not null default '[]'::jsonb;
+alter table public.customers add column if not exists farmer_id text default '';
 
 grant usage, select on all sequences in schema public to authenticated;
 alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;

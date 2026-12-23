@@ -90,7 +90,7 @@ export function CalculatorWidget() {
           Calculator
         </span>
         <div className="flex items-center gap-2">
-          <span className="text-[10px] text-slate-400 hidden sm:inline">Keyboard ready</span>
+          <span className="text-[10px] text-slate-400 hidden sm:inline">Alt+C to close</span>
           <button
             type="button"
             onClick={() => setCalcOpen(false)}

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { translate } from '../../shared/constants.ts';
+import { MobileGlobalSearchButton } from '../ui/GlobalSearch.tsx';
 
 interface NavItem {
   href: string;
@@ -280,10 +281,12 @@ export function AppShell({
               <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
               <span>Invoice</span>
             </a>
+            <MobileGlobalSearchButton />
             <button
               type="button"
-              onClick={() => setCalcOpen(!calcOpen)}
-              aria-label="Calculator"
+              onClick={() => setCalcOpen((prev) => !prev)}
+              aria-label="Calculator (Alt+C)"
+              title="Calculator (Alt+C)"
               className="w-9 h-9 rounded-lg bg-white/15 hover:bg-white/25 text-emerald-50 flex items-center justify-center cursor-pointer transition-colors"
             >
               <Calculator className="w-4 h-4" strokeWidth={2} />

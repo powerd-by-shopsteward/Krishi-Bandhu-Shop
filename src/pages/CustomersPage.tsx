@@ -23,6 +23,21 @@ import {
   ViewToggle,
 } from '../components/ui/Primitives.tsx';
 
+function getFarmerIdError(raw: string): string {
+  const val = raw.trim();
+  if (!val) return '';
+  if (!/^\d+$/.test(val)) {
+    return 'Farmer ID / Agristack ID must contain numbers only (11 digits).';
+  }
+  if (val.length < 11) {
+    return `Farmer ID / Agristack ID must be exactly 11 digits (${val.length} entered — ${11 - val.length} more needed).`;
+  }
+  if (val.length > 11) {
+    return `Farmer ID / Agristack ID must be exactly 11 digits (${val.length} entered — ${val.length - 11} extra).`;
+  }
+  return '';
+}
+
 export function CustomerFormModal({
   open,
   existing,
@@ -38,6 +53,7 @@ export function CustomerFormModal({
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [farmerId, setFarmerId] = useState('');
   const [date, setDate] = useState(todayStr());
   const [time, setTime] = useState('');
   const [saving, setSaving] = useState(false);
@@ -47,16 +63,32 @@ export function CustomerFormModal({
       setName(existing?.name || '');
       setPhone(existing?.phone || '');
       setAddress(existing?.address || '');
+      setFarmerId(existing?.farmer_id || '');
       setDate(existing?.joined_date || todayStr());
       setTime(existing?.tx_time || '');
     }
   }, [open, existing]);
 
+  const trimmedFarmerId = farmerId.trim();
+  const farmerIdError = getFarmerIdError(farmerId);
+  const farmerIdValid = trimmedFarmerId.length === 11 && !farmerIdError;
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (farmerIdError) {
+      toast(farmerIdError, 'error');
+      return;
+    }
     setSaving(true);
     try {
-      const payload = { name: name.trim(), phone: phone.trim(), address: address.trim(), joined_date: date, tx_time: time };
+      const payload = {
+        name: name.trim(),
+        phone: phone.trim(),
+        address: address.trim(),
+        farmer_id: trimmedFarmerId,
+        joined_date: date,
+        tx_time: time,
+      };
       const saved = existing
         ? await api.put<Customer>(`/api/customers/${existing.id}`, payload)
         : await api.post<Customer>('/api/customers', payload);
@@ -82,6 +114,46 @@ export function CustomerFormModal({
           <Input value={phone} onChange={(e) => setPhone(e.target.value)} />
         </div>
         <div>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <Label className="mb-0">Farmer ID / Agristack ID (11 digits, optional)</Label>
+            {trimmedFarmerId.length > 0 && (
+              <span
+                className={`text-[11px] font-mono tabular-nums font-semibold ${
+                  farmerIdError
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {trimmedFarmerId.length}/11
+              </span>
+            )}
+          </div>
+          <Input
+            type="text"
+            inputMode="numeric"
+            placeholder="e.g. 12345678901"
+            value={farmerId}
+            onChange={(e) => setFarmerId(e.target.value)}
+            aria-invalid={Boolean(farmerIdError)}
+            className={
+              farmerIdError
+                ? '!border-red-500 focus:!border-red-500 focus:!ring-red-500/20 dark:!border-red-500'
+                : farmerIdValid
+                  ? '!border-emerald-600 focus:!border-emerald-600'
+                  : ''
+            }
+          />
+          {farmerIdError ? (
+            <p role="alert" className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
+              {farmerIdError}
+            </p>
+          ) : farmerIdValid ? (
+            <p className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              Valid 11-digit Farmer ID / Agristack ID
+            </p>
+          ) : null}
+        </div>
+        <div>
           <Label>Address</Label>
           <Input value={address} onChange={(e) => setAddress(e.target.value)} />
         </div>
@@ -90,7 +162,7 @@ export function CustomerFormModal({
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || Boolean(farmerIdError)}>
             {saving ? 'Saving...' : existing ? 'Update' : 'Save'}
           </Button>
         </div>
@@ -141,7 +213,13 @@ export function CustomersPage() {
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
     const list = customers.filter((c) => {
-      if (q && !c.name.toLowerCase().includes(q) && !(c.phone || '').includes(q)) return false;
+      if (
+        q &&
+        !c.name.toLowerCase().includes(q) &&
+        !(c.phone || '').includes(q) &&
+        !(c.farmer_id || '').toLowerCase().includes(q)
+      )
+        return false;
       if (filter === 'due' && !(Number(c.due) > 0)) return false;
       if (filter === 'nodue' && Number(c.due) > 0) return false;
       return true;
@@ -178,10 +256,11 @@ export function CustomersPage() {
   ];
   const tables = [
     {
-      head: ['Name', 'Phone', 'Address', 'Joined', 'Rating', 'Bought', 'Paid', 'Due'],
+      head: ['Name', 'Phone', 'Farmer ID', 'Address', 'Joined', 'Rating', 'Bought', 'Paid', 'Due'],
       rows: customers.map((c) => [
         c.name,
         c.phone || '-',
+        c.farmer_id || '-',
         c.address || '-',
         fmtDate(c.joined_date),
         c.rating,
@@ -221,7 +300,7 @@ export function CustomersPage() {
       <Card className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="sm:col-span-1">
           <Label>Search</Label>
-          <Input placeholder="Name or phone..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Input placeholder="Name, phone, or Farmer ID..." value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
         <div>
           <Label>Sort</Label>
@@ -288,6 +367,11 @@ export function CustomersPage() {
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
                   {c.phone || 'No phone'}
                 </p>
+                {c.farmer_id && (
+                  <p className="text-[11px] font-mono tabular-nums text-emerald-700/90 dark:text-emerald-400/90 mt-0.5">
+                    ID: {c.farmer_id}
+                  </p>
+                )}
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                   Joined {fmtDate(c.joined_date)}
                 </p>
@@ -370,6 +454,11 @@ export function CustomersPage() {
                       >
                         {c.name}
                       </a>
+                      {c.farmer_id && (
+                        <div className="text-[11px] font-mono font-normal tabular-nums text-slate-500 dark:text-neutral-400 mt-0.5">
+                          ID: {c.farmer_id}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-600 dark:text-slate-300 text-xs" onClick={(e) => e.stopPropagation()}>
                       {c.phone ? <a href={`tel:${c.phone}`}>{c.phone}</a> : '-'}

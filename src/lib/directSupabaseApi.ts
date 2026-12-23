@@ -149,6 +149,7 @@ alter table public.supplier_invoices add column if not exists bill_mode text not
 alter table public.invoice_items add column if not exists cost_basis numeric(14,4);
 alter table public.invoice_items add column if not exists cogs_total numeric(14,2);
 alter table public.invoice_items add column if not exists batch_allocations jsonb not null default '[]'::jsonb;
+alter table public.customers add column if not exists farmer_id text default '';
 grant usage, select on all sequences in schema public to authenticated;
 grant execute on function public.get_shared_customer_data(text) to anon, authenticated;`;
 
@@ -167,7 +168,7 @@ const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }
   {
     table: 'customers',
     columns: [
-      'id', 'name', 'phone', 'address', 'joined_date', 'tx_time',
+      'id', 'name', 'phone', 'address', 'farmer_id', 'joined_date', 'tx_time',
       'share_token', 'total_bought', 'total_paid', 'due', 'rating', 'created_at',
     ],
   },
@@ -782,7 +783,18 @@ export async function directRequest<T>(
         const parsed = customerSchema.safeParse(body);
         if (!parsed.success) throw new DirectApiError(zodErrorMsg(parsed.error), 400);
         if (isFutureDate(parsed.data.joined_date)) throw new DirectApiError('Future dates are not allowed', 400);
-        const { data, error } = await sb.from('customers').insert(parsed.data).select().single();
+        let { data, error } = await sb.from('customers').insert(parsed.data).select().single();
+        if (error && /farmer_id/i.test(error.message)) {
+          if (parsed.data.farmer_id) {
+            throw new DirectApiError(
+              "Your database needs the Farmer ID column first. Run: ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS farmer_id text DEFAULT ''; in Supabase SQL Editor.",
+              400
+            );
+          }
+          const { farmer_id: _omit, ...withoutFarmer } = parsed.data;
+          void _omit;
+          ({ data, error } = await sb.from('customers').insert(withoutFarmer).select().single());
+        }
         if (error) throw new DirectApiError(error.message, 400);
         return data as unknown as T;
       }
@@ -832,7 +844,18 @@ export async function directRequest<T>(
         const parsed = customerSchema.safeParse(body);
         if (!parsed.success) throw new DirectApiError(zodErrorMsg(parsed.error), 400);
         if (isFutureDate(parsed.data.joined_date)) throw new DirectApiError('Future dates are not allowed', 400);
-        const { data, error } = await sb.from('customers').update(parsed.data).eq('id', id).select().single();
+        let { data, error } = await sb.from('customers').update(parsed.data).eq('id', id).select().single();
+        if (error && /farmer_id/i.test(error.message)) {
+          if (parsed.data.farmer_id) {
+            throw new DirectApiError(
+              "Your database needs the Farmer ID column first. Run: ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS farmer_id text DEFAULT ''; in Supabase SQL Editor.",
+              400
+            );
+          }
+          const { farmer_id: _omit, ...withoutFarmer } = parsed.data;
+          void _omit;
+          ({ data, error } = await sb.from('customers').update(withoutFarmer).eq('id', id).select().single());
+        }
         if (error) throw new DirectApiError(error.message, 400);
         return data as unknown as T;
       }
@@ -1863,6 +1886,7 @@ export async function directRequest<T>(
           name: r.name,
           phone: r.phone ? String(r.phone) : '',
           address: r.address ? String(r.address) : '',
+          farmer_id: r.farmer_id ? String(r.farmer_id) : '',
           joined_date: r.joined_date || todayStr(),
           tx_time: r.tx_time || '',
         });

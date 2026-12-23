@@ -31,7 +31,7 @@ interface AppContextValue {
   confirmState: (ConfirmOptions & { resolve: (ok: boolean) => void }) | null;
   setLang: (lang: LangCode) => void;
   toggleTheme: () => void;
-  setCalcOpen: (open: boolean) => void;
+  setCalcOpen: React.Dispatch<React.SetStateAction<boolean>>;
   refreshSettings: () => Promise<void>;
   refreshAuth: () => Promise<void>;
   login: (email: string, password: string) => Promise<void>;

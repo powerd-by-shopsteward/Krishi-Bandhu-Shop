@@ -35,7 +35,7 @@ function parseHash(rawHash: string): { path: string; params: URLSearchParams } {
 }
 
 function AppRouter() {
-  const { authLoading, authenticated } = useApp();
+  const { authLoading, authenticated, setCalcOpen } = useApp();
   const [hash, setHash] = useState(() => window.location.hash || '#/');
 
   useEffect(() => {
@@ -47,6 +47,11 @@ function AppRouter() {
   useEffect(() => {
     if (!authenticated) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === 'KeyC' || e.key.toLowerCase() === 'c')) {
+        e.preventDefault();
+        setCalcOpen((prev) => !prev);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i') {
         const target = e.target as HTMLElement | null;
         const tag = target?.tagName?.toLowerCase();
@@ -59,7 +64,7 @@ function AppRouter() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [authenticated]);
+  }, [authenticated, setCalcOpen]);
 
   const { path, params } = parseHash(hash);
 
