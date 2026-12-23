@@ -2503,8 +2503,18 @@ app.post('/api/import/customers', requireAuth, async (req: AuthedRequest, res) =
 /* ==================== VITE / STATIC ==================== */
 
 async function start() {
-  if (process.env.NODE_ENV === 'production') {
-    const distDir = path.resolve(__dirname);
+  const isBundledServer = path.basename(__dirname) === 'dist';
+  const distCandidates = isBundledServer
+    ? [path.resolve(__dirname)]
+    : [path.resolve(__dirname, 'dist'), path.resolve(process.cwd(), 'dist')];
+  const distDir = distCandidates.find((dir) => fs.existsSync(path.join(dir, 'index.html')));
+
+  if (isBundledServer || process.env.NODE_ENV === 'production') {
+    if (!distDir) {
+      throw new Error(
+        'Production build not found (missing dist/index.html). Run "npm run build" before starting the server.',
+      );
+    }
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
