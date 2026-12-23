@@ -32,9 +32,14 @@ jobs:
       - name: Build static site for GitHub Pages
         env:
           VITE_STATIC_BUILD: 'true'
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: npm run build:pages
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || vars.VITE_SUPABASE_URL || secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "::error::Missing Supabase config in GitHub Actions. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY as Repository secrets (Settings -> Secrets and variables -> Actions -> Secrets)."
+            exit 1
+          fi
+          npm run build:pages
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

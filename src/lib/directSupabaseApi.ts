@@ -62,8 +62,15 @@ import type {
   SupplierPayment,
 } from '../shared/types.ts';
 
-const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
-const SUPABASE_ANON_KEY = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+function cleanEnvValue(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .trim();
+}
+
+const SUPABASE_URL = cleanEnvValue(import.meta.env.VITE_SUPABASE_URL);
+const SUPABASE_ANON_KEY = cleanEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY);
 
 export class DirectApiError extends Error {
   status: number;
