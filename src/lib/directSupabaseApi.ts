@@ -1,5 +1,16 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import schemaSql from '../../supabase/schema.sql?raw';
+import seasonsMigrationSql from '../../supabase/seasons_migration.sql?raw';
+import {
+  countSeasonRecords,
+  fetchSeasonsSafe,
+  reassignSingleRecordSeason,
+  recalcSeasonsByDateRange,
+  resolveSeasonIdForTx,
+  SEASON_TX_TABLES,
+  type SeasonTxTable,
+} from '../../server/seasonsDb.ts';
+import { filterBySeason } from '../shared/seasons.ts';
 import {
   allocateFifoCost,
   computeAnalyticsData,
@@ -37,6 +48,7 @@ import {
   productSchema,
   restockSchema,
   returnSchema,
+  seasonSchema,
   settingsSchema,
   supplierInvoiceSchema,
   supplierPaymentSchema,
@@ -166,6 +178,10 @@ const RESTORE_SETTINGS_COLUMNS = [
 
 const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }> = [
   {
+    table: 'seasons',
+    columns: ['id', 'name', 'status', 'started_at', 'ended_at', 'notes', 'created_at'],
+  },
+  {
     table: 'customers',
     columns: [
       'id', 'name', 'phone', 'address', 'farmer_id', 'joined_date', 'tx_time',
@@ -183,7 +199,7 @@ const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }
   {
     table: 'invoices',
     columns: [
-      'id', 'invoice_no', 'customer_id', 'subtotal', 'discount', 'total',
+      'id', 'invoice_no', 'customer_id', 'season_id', 'subtotal', 'discount', 'total',
       'paid', 'due', 'notes', 'invoice_date', 'tx_time', 'created_at',
     ],
   },
@@ -198,7 +214,7 @@ const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }
   {
     table: 'payments',
     columns: [
-      'id', 'customer_id', 'amount', 'mode', 'notes', 'payment_date', 'tx_time', 'created_at',
+      'id', 'customer_id', 'season_id', 'amount', 'mode', 'notes', 'payment_date', 'tx_time', 'created_at',
     ],
   },
   {
@@ -211,7 +227,7 @@ const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }
   {
     table: 'supplier_invoices',
     columns: [
-      'id', 'supplier_id', 'bill_no', 'bill_date', 'tx_time', 'bill_mode',
+      'id', 'supplier_id', 'season_id', 'bill_no', 'bill_date', 'tx_time', 'bill_mode',
       'subtotal', 'discount', 'total', 'paid', 'notes', 'created_at',
     ],
   },
@@ -234,19 +250,19 @@ const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }
   {
     table: 'supplier_payments',
     columns: [
-      'id', 'supplier_id', 'amount', 'mode', 'notes', 'payment_date', 'tx_time', 'created_at',
+      'id', 'supplier_id', 'season_id', 'amount', 'mode', 'notes', 'payment_date', 'tx_time', 'created_at',
     ],
   },
   {
     table: 'returns',
     columns: [
-      'id', 'invoice_id', 'customer_id', 'product_id', 'product_name', 'unit',
+      'id', 'invoice_id', 'customer_id', 'season_id', 'product_id', 'product_name', 'unit',
       'qty', 'base_qty', 'amount', 'reason', 'return_date', 'tx_time', 'created_at',
     ],
   },
   {
     table: 'expenses',
-    columns: ['id', 'category', 'amount', 'notes', 'expense_date', 'tx_time', 'created_at'],
+    columns: ['id', 'season_id', 'category', 'amount', 'notes', 'expense_date', 'tx_time', 'created_at'],
   },
 ];
 
@@ -670,6 +686,9 @@ export async function directRequest<T>(
     if (upperMethod === 'GET' && pathname === '/api/schema/grants') {
       return PERMISSIONS_FIX_SQL as unknown as T;
     }
+    if (upperMethod === 'GET' && pathname === '/api/schema/seasons') {
+      return seasonsMigrationSql as unknown as T;
+    }
     if (upperMethod === 'GET' && pathname === '/api/schema') {
       return schemaSql as unknown as T;
     }
@@ -745,8 +764,126 @@ export async function directRequest<T>(
       }
     }
 
+    /* -------- Seasons -------- */
+    if (pathname === '/api/seasons') {
+      if (upperMethod === 'GET') {
+        return (await fetchSeasonsSafe(sb)) as unknown as T;
+      }
+      if (upperMethod === 'POST') {
+        const parsed = seasonSchema.safeParse(body);
+        if (!parsed.success) throw new DirectApiError(zodErrorMsg(parsed.error), 400);
+        const { seasons, configured } = await fetchSeasonsSafe(sb);
+        if (!configured) {
+          throw new DirectApiError('Seasons table is not set up yet. Run the Seasons SQL migration in Supabase.', 400, 'SEASONS_NOT_CONFIGURED');
+        }
+        // Only 1 active season at a time: auto-close any currently active season if requested
+        if (parsed.data.status !== 'ended') {
+          const prevActive = seasons.filter((s) => s.status === 'active');
+          for (const prev of prevActive) {
+            await sb
+              .from('seasons')
+              .update({
+                status: 'ended',
+                ended_at: prev.ended_at || parsed.data.started_at || todayStr(),
+              })
+              .eq('id', prev.id);
+          }
+        }
+        const { data, error } = await sb
+          .from('seasons')
+          .insert({
+            name: parsed.data.name,
+            status: parsed.data.status || 'active',
+            started_at: parsed.data.started_at,
+            ended_at: parsed.data.ended_at ?? null,
+            notes: parsed.data.notes || '',
+          })
+          .select()
+          .single();
+        if (error) throw new DirectApiError(error.message, 400);
+        if (body.recalcByDate) {
+          await recalcSeasonsByDateRange(sb);
+        }
+        return data as unknown as T;
+      }
+    }
+
+    if (upperMethod === 'POST' && pathname === '/api/seasons/recalc') {
+      return (await recalcSeasonsByDateRange(sb)) as unknown as T;
+    }
+
+    if (upperMethod === 'POST' && pathname === '/api/seasons/assign') {
+      const table = String(body.table || '') as SeasonTxTable;
+      const id = String(body.id || '');
+      const seasonId = body.season_id ? String(body.season_id) : null;
+      if (!SEASON_TX_TABLES.some((t) => t.table === table) || !id) {
+        throw new DirectApiError('Invalid record reference', 400);
+      }
+      await reassignSingleRecordSeason(sb, table, id, seasonId);
+      return { ok: true } as unknown as T;
+    }
+
+    const seasonIdMatch = pathname.match(/^\/api\/seasons\/([^/]+)$/);
+    if (seasonIdMatch) {
+      const id = decodeURIComponent(seasonIdMatch[1]);
+      if (upperMethod === 'PUT') {
+        const parsed = seasonSchema.safeParse(body);
+        if (!parsed.success) throw new DirectApiError(zodErrorMsg(parsed.error), 400);
+        const { seasons, configured } = await fetchSeasonsSafe(sb);
+        if (!configured) throw new DirectApiError('Seasons table is not set up yet.', 400);
+        const existing = seasons.find((s) => s.id === id);
+        if (!existing) throw new DirectApiError('Season not found', 404);
+        const nextStatus = parsed.data.status || existing.status;
+        if (nextStatus === 'active') {
+          const others = seasons.filter((s) => s.status === 'active' && s.id !== id);
+          for (const prev of others) {
+            await sb
+              .from('seasons')
+              .update({ status: 'ended', ended_at: prev.ended_at || todayStr() })
+              .eq('id', prev.id);
+          }
+        }
+        const { data, error } = await sb
+          .from('seasons')
+          .update({
+            name: parsed.data.name,
+            status: nextStatus,
+            started_at: parsed.data.started_at,
+            ended_at: parsed.data.ended_at ?? null,
+            notes: parsed.data.notes || '',
+          })
+          .eq('id', id)
+          .select()
+          .single();
+        if (error) throw new DirectApiError(error.message, 400);
+
+        const datesChanged =
+          existing.started_at !== parsed.data.started_at ||
+          (existing.ended_at || null) !== (parsed.data.ended_at || null);
+        let recalcUpdated = 0;
+        if (datesChanged || body.recalcByDate) {
+          const r = await recalcSeasonsByDateRange(sb);
+          recalcUpdated = r.updated;
+        }
+        return { ...data, recalcUpdated } as unknown as T;
+      }
+      if (upperMethod === 'DELETE') {
+        const count = await countSeasonRecords(sb, id);
+        if (count > 0) {
+          throw new DirectApiError(
+            `Cannot delete season with ${count} linked records. Reassign them first.`,
+            400
+          );
+        }
+        const { error } = await sb.from('seasons').delete().eq('id', id);
+        if (error) throw new DirectApiError(error.message, 400);
+        return { ok: true } as unknown as T;
+      }
+    }
+
     if (upperMethod === 'GET' && pathname === '/api/dashboard') {
-      const [customers, products, invoices, suppliers, supplierInvoices, supplierPayments] =
+      const seasonParam = String(query.get('season') || 'all');
+      const [customers, products, rawInvoices, suppliers, rawSupplierInvoices, rawSupplierPayments] =
         await Promise.all([
           fetchAllRows<Customer>(sb, 'customers', 'created_at', false),
           fetchAllRows<Product>(sb, 'products', 'name', true),
@@ -755,14 +892,32 @@ export async function directRequest<T>(
           fetchAllRows<SupplierInvoice>(sb, 'supplier_invoices', 'bill_date', false),
           fetchAllRows<SupplierPayment>(sb, 'supplier_payments', 'payment_date', false),
         ]);
-      return computeDashboardSummary({
+      const invoices = filterBySeason(rawInvoices, seasonParam);
+      const supplierInvoices = filterBySeason(rawSupplierInvoices, seasonParam);
+      const supplierPayments = filterBySeason(rawSupplierPayments, seasonParam);
+      const summary = computeDashboardSummary({
         customers,
         products,
         invoices,
         suppliers,
         supplierInvoices,
         supplierPayments,
-      }) as unknown as T;
+      });
+      // Keep real Supplier Due carried forward across ALL seasons!
+      const allTimeSup = computeDashboardSummary({
+        customers,
+        products,
+        invoices: rawInvoices,
+        suppliers,
+        supplierInvoices: rawSupplierInvoices,
+        supplierPayments: rawSupplierPayments,
+      });
+      return {
+        ...summary,
+        supplierDue: allTimeSup.supplierDue,
+        suppliersWithDue: allTimeSup.suppliersWithDue,
+        suppliersDueList: allTimeSup.suppliersDueList,
+      } as unknown as T;
     }
 
     /* -------- Customers -------- */
@@ -806,20 +961,23 @@ export async function directRequest<T>(
       if (!parsed.success) throw new DirectApiError(zodErrorMsg(parsed.error), 400);
       if (isFutureDate(parsed.data.invoice_date)) throw new DirectApiError('Future dates are not allowed', 400);
       const amt = round2(parsed.data.amount);
+      const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.invoice_date);
+      const oldDuePayload: Record<string, unknown> = {
+        invoice_no: `OLD-${Date.now().toString().slice(-6)}`,
+        customer_id: parsed.data.customer_id,
+        subtotal: amt,
+        discount: 0,
+        total: amt,
+        paid: 0,
+        due: amt,
+        notes: 'Opening Balance / Old Due',
+        invoice_date: parsed.data.invoice_date,
+        tx_time: parsed.data.tx_time,
+      };
+      if (sRes.hasColumn) oldDuePayload.season_id = sRes.seasonId;
       const { data, error } = await sb
         .from('invoices')
-        .insert({
-          invoice_no: `OLD-${Date.now().toString().slice(-6)}`,
-          customer_id: parsed.data.customer_id,
-          subtotal: amt,
-          discount: 0,
-          total: amt,
-          paid: 0,
-          due: amt,
-          notes: 'Opening Balance / Old Due',
-          invoice_date: parsed.data.invoice_date,
-          tx_time: parsed.data.tx_time,
-        })
+        .insert(oldDuePayload)
         .select()
         .single();
       if (error) throw new DirectApiError(error.message, 400);
@@ -871,7 +1029,17 @@ export async function directRequest<T>(
       const parsed = paymentSchema.safeParse(body);
       if (!parsed.success) throw new DirectApiError(zodErrorMsg(parsed.error), 400);
       if (isFutureDate(parsed.data.payment_date)) throw new DirectApiError('Future dates are not allowed', 400);
-      const { data, error } = await sb.from('payments').insert(parsed.data).select().single();
+      const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.payment_date);
+      const payPayload: Record<string, unknown> = {
+        customer_id: parsed.data.customer_id,
+        amount: round2(parsed.data.amount),
+        mode: parsed.data.mode,
+        notes: parsed.data.notes,
+        payment_date: parsed.data.payment_date,
+        tx_time: parsed.data.tx_time,
+      };
+      if (sRes.hasColumn) payPayload.season_id = sRes.seasonId;
+      const { data, error } = await sb.from('payments').insert(payPayload).select().single();
       if (error) throw new DirectApiError(error.message, 400);
       return data as unknown as T;
     }
@@ -883,15 +1051,18 @@ export async function directRequest<T>(
         const parsed = paymentSchema.safeParse(body);
         if (!parsed.success) throw new DirectApiError(zodErrorMsg(parsed.error), 400);
         if (isFutureDate(parsed.data.payment_date)) throw new DirectApiError('Future dates are not allowed', 400);
+        const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.payment_date);
+        const payUpd: Record<string, unknown> = {
+          amount: round2(parsed.data.amount),
+          mode: parsed.data.mode,
+          notes: parsed.data.notes,
+          payment_date: parsed.data.payment_date,
+          tx_time: parsed.data.tx_time,
+        };
+        if (sRes.hasColumn) payUpd.season_id = sRes.seasonId;
         const { data, error } = await sb
           .from('payments')
-          .update({
-            amount: round2(parsed.data.amount),
-            mode: parsed.data.mode,
-            notes: parsed.data.notes,
-            payment_date: parsed.data.payment_date,
-            tx_time: parsed.data.tx_time,
-          })
+          .update(payUpd)
           .eq('id', id)
           .select()
           .single();
@@ -1023,10 +1194,12 @@ export async function directRequest<T>(
 
     if (pathname === '/api/invoices') {
       if (upperMethod === 'GET') {
-        const [invoices, customers] = await Promise.all([
+        const seasonParam = String(query.get('season') || 'all');
+        const [rawInvoices, customers] = await Promise.all([
           fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
           fetchAllRows<Customer>(sb, 'customers', 'name', true),
         ]);
+        const invoices = filterBySeason(rawInvoices, seasonParam);
         const custMap = new Map(customers.map((c) => [c.id, c]));
         return {
           invoices: invoices.map((i) => ({
@@ -1072,20 +1245,27 @@ export async function directRequest<T>(
         }
         const totals = computeInvoiceTotals(normalizedLines, parsed.data.discount, parsed.data.paid);
         const invoiceNo = computeNextInvoiceNo(existingInvoices);
+        const seasonRes = await resolveSeasonIdForTx(
+          sb,
+          parsed.data.season_id,
+          parsed.data.invoice_date
+        );
+        const invPayload: Record<string, unknown> = {
+          invoice_no: invoiceNo,
+          customer_id: parsed.data.customer_id || null,
+          subtotal: totals.subtotal,
+          discount: totals.discount,
+          total: totals.total,
+          paid: totals.paid,
+          due: totals.due,
+          notes: parsed.data.notes,
+          invoice_date: parsed.data.invoice_date,
+          tx_time: parsed.data.tx_time,
+        };
+        if (seasonRes.hasColumn) invPayload.season_id = seasonRes.seasonId;
         const { data: createdInv, error: invErr } = await sb
           .from('invoices')
-          .insert({
-            invoice_no: invoiceNo,
-            customer_id: parsed.data.customer_id || null,
-            subtotal: totals.subtotal,
-            discount: totals.discount,
-            total: totals.total,
-            paid: totals.paid,
-            due: totals.due,
-            notes: parsed.data.notes,
-            invoice_date: parsed.data.invoice_date,
-            tx_time: parsed.data.tx_time,
-          })
+          .insert(invPayload)
           .select()
           .single();
         if (invErr || !createdInv) throw new DirectApiError(invErr?.message || 'Could not create invoice', 400);
@@ -1339,11 +1519,14 @@ export async function directRequest<T>(
 
     if (pathname === '/api/purchases') {
       if (upperMethod === 'GET') {
-        const [bills, suppliers, payments] = await Promise.all([
+        const seasonParam = String(query.get('season') || 'all');
+        const [rawBills, suppliers, rawPayments] = await Promise.all([
           fetchAllRows<SupplierInvoice>(sb, 'supplier_invoices', 'bill_date', false),
           fetchAllRows<Supplier>(sb, 'suppliers', 'name', true),
           fetchAllRows<SupplierPayment>(sb, 'supplier_payments', 'payment_date', false),
         ]);
+        const bills = filterBySeason(rawBills, seasonParam);
+        const payments = filterBySeason(rawPayments, seasonParam);
         const countMap = new Map<string, number>();
         const itemsRes = await sb.from('supplier_invoice_items').select('supplier_invoice_id');
         if (!itemsRes.error && itemsRes.data) {
@@ -1384,7 +1567,8 @@ export async function directRequest<T>(
           parsed.data.discount,
           parsed.data.paid
         );
-        const baseRow = {
+        const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.bill_date);
+        const baseRow: Record<string, unknown> = {
           supplier_id: parsed.data.supplier_id,
           bill_no: parsed.data.bill_no,
           bill_date: parsed.data.bill_date,
@@ -1395,6 +1579,7 @@ export async function directRequest<T>(
           paid: initialCalc.paid,
           notes: parsed.data.notes,
         };
+        if (sRes.hasColumn) baseRow.season_id = sRes.seasonId;
         let createRes = await sb
           .from('supplier_invoices')
           .insert({ ...baseRow, bill_mode: mode })
@@ -1460,6 +1645,7 @@ export async function directRequest<T>(
         }
         const rev = await reversePurchaseBillStock(sb, billId);
         if (!rev.ok) throw new DirectApiError(rev.error, rev.status);
+        const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.bill_date);
         if (mode === 'itemized') {
           const result = await persistItemizedPurchaseLines(
             sb,
@@ -1470,19 +1656,21 @@ export async function directRequest<T>(
             parsed.data.paid
           );
           if (!result.ok) throw new DirectApiError(result.error, result.status);
+          const itemizedUpd: Record<string, unknown> = {
+            bill_no: parsed.data.bill_no,
+            bill_date: parsed.data.bill_date,
+            tx_time: parsed.data.tx_time,
+            bill_mode: 'itemized',
+            subtotal: result.subtotal,
+            discount: result.discount,
+            total: result.total,
+            paid: result.paid,
+            notes: parsed.data.notes,
+          };
+          if (sRes.hasColumn) itemizedUpd.season_id = sRes.seasonId;
           const { data, error } = await sb
             .from('supplier_invoices')
-            .update({
-              bill_no: parsed.data.bill_no,
-              bill_date: parsed.data.bill_date,
-              tx_time: parsed.data.tx_time,
-              bill_mode: 'itemized',
-              subtotal: result.subtotal,
-              discount: result.discount,
-              total: result.total,
-              paid: result.paid,
-              notes: parsed.data.notes,
-            })
+            .update(itemizedUpd)
             .eq('id', billId)
             .select()
             .single();
@@ -1490,7 +1678,7 @@ export async function directRequest<T>(
           return { ...data, bill_mode: 'itemized', item_count: result.itemsSaved.length, items: result.itemsSaved } as unknown as T;
         }
         const calc = computePurchaseBillTotals(parsed.data.subtotal, parsed.data.discount, parsed.data.paid);
-        const updPayload = {
+        const updPayload: Record<string, unknown> = {
           bill_no: parsed.data.bill_no,
           bill_date: parsed.data.bill_date,
           tx_time: parsed.data.tx_time,
@@ -1500,6 +1688,7 @@ export async function directRequest<T>(
           paid: calc.paid,
           notes: parsed.data.notes,
         };
+        if (sRes.hasColumn) updPayload.season_id = sRes.seasonId;
         let updRes = await sb
           .from('supplier_invoices')
           .update({ ...updPayload, bill_mode: 'amount' })
@@ -1525,7 +1714,17 @@ export async function directRequest<T>(
       const parsed = supplierPaymentSchema.safeParse(body);
       if (!parsed.success) throw new DirectApiError(zodErrorMsg(parsed.error), 400);
       if (isFutureDate(parsed.data.payment_date)) throw new DirectApiError('Future dates are not allowed', 400);
-      const { data, error } = await sb.from('supplier_payments').insert(parsed.data).select().single();
+      const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.payment_date);
+      const spPayload: Record<string, unknown> = {
+        supplier_id: parsed.data.supplier_id,
+        amount: round2(parsed.data.amount),
+        mode: parsed.data.mode,
+        notes: parsed.data.notes,
+        payment_date: parsed.data.payment_date,
+        tx_time: parsed.data.tx_time,
+      };
+      if (sRes.hasColumn) spPayload.season_id = sRes.seasonId;
+      const { data, error } = await sb.from('supplier_payments').insert(spPayload).select().single();
       if (error) throw new DirectApiError(error.message, 400);
       return data as unknown as T;
     }
@@ -1533,12 +1732,14 @@ export async function directRequest<T>(
     /* -------- Returns -------- */
     if (pathname === '/api/returns') {
       if (upperMethod === 'GET') {
-        const [returns, invoices, customers, invoiceItems] = await Promise.all([
+        const seasonParam = String(query.get('season') || 'all');
+        const [rawReturns, invoices, customers, invoiceItems] = await Promise.all([
           fetchAllRows<ReturnRecord>(sb, 'returns', 'return_date', false),
           fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
           fetchAllRows<Customer>(sb, 'customers', 'name', true),
           fetchAllRows<InvoiceItem>(sb, 'invoice_items'),
         ]);
+        const returns = filterBySeason(rawReturns, seasonParam);
         const invMap = new Map(invoices.map((i) => [i.id, i]));
         const custMap = new Map(customers.map((c) => [c.id, c]));
         return {
@@ -1580,21 +1781,24 @@ export async function directRequest<T>(
           prod = (pData as Product) || undefined;
         }
         const baseQty = computeReturnBaseQty(prod, parsed.data.qty, parsed.data.unit);
+        const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.return_date);
+        const retPayload: Record<string, unknown> = {
+          invoice_id: invoice.id,
+          customer_id: invoice.customer_id,
+          product_id: parsed.data.product_id || null,
+          product_name: parsed.data.product_name,
+          unit: parsed.data.unit,
+          qty: parsed.data.qty,
+          base_qty: baseQty,
+          amount: round2(parsed.data.amount),
+          reason: parsed.data.reason,
+          return_date: parsed.data.return_date,
+          tx_time: parsed.data.tx_time,
+        };
+        if (sRes.hasColumn) retPayload.season_id = sRes.seasonId;
         const { data: ret, error } = await sb
           .from('returns')
-          .insert({
-            invoice_id: invoice.id,
-            customer_id: invoice.customer_id,
-            product_id: parsed.data.product_id || null,
-            product_name: parsed.data.product_name,
-            unit: parsed.data.unit,
-            qty: parsed.data.qty,
-            base_qty: baseQty,
-            amount: round2(parsed.data.amount),
-            reason: parsed.data.reason,
-            return_date: parsed.data.return_date,
-            tx_time: parsed.data.tx_time,
-          })
+          .insert(retPayload)
           .select()
           .single();
         if (error) throw new DirectApiError(error.message, 400);
@@ -1603,7 +1807,7 @@ export async function directRequest<T>(
         }
         if (invoice.customer_id) {
           const amt = round2(parsed.data.amount);
-          await sb.from('invoices').insert({
+          const retInvPayload: Record<string, unknown> = {
             invoice_no: `RET-${Date.now().toString().slice(-6)}`,
             customer_id: invoice.customer_id,
             subtotal: -amt,
@@ -1614,7 +1818,9 @@ export async function directRequest<T>(
             notes: `Return refund from ${invoice.invoice_no}`,
             invoice_date: parsed.data.return_date,
             tx_time: parsed.data.tx_time,
-          });
+          };
+          if (sRes.hasColumn) retInvPayload.season_id = sRes.seasonId;
+          await sb.from('invoices').insert(retInvPayload);
         }
         return ret as unknown as T;
       }
@@ -1650,21 +1856,25 @@ export async function directRequest<T>(
     /* -------- Expenses -------- */
     if (pathname === '/api/expenses') {
       if (upperMethod === 'GET') {
+        const seasonParam = String(query.get('season') || 'all');
         const today = todayStr();
         const from = String(query.get('from') || `${today.slice(0, 7)}-01`);
         const to = String(query.get('to') || today);
-        const all = await fetchAllRows<Expense>(sb, 'expenses', 'expense_date', false);
+        const all = filterBySeason(
+          await fetchAllRows<Expense>(sb, 'expenses', 'expense_date', false),
+          seasonParam
+        );
         return { from, to, ...computeExpensesSummary(all, from, to) } as unknown as T;
       }
       if (upperMethod === 'POST') {
         const parsed = expenseSchema.safeParse(body);
         if (!parsed.success) throw new DirectApiError(zodErrorMsg(parsed.error), 400);
         if (isFutureDate(parsed.data.expense_date)) throw new DirectApiError('Future dates are not allowed', 400);
-        const { data, error } = await sb
-          .from('expenses')
-          .insert({ ...parsed.data, amount: round2(parsed.data.amount) })
-          .select()
-          .single();
+        const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.expense_date);
+        const payload: Record<string, unknown> = { ...parsed.data, amount: round2(parsed.data.amount) };
+        if (sRes.hasColumn) payload.season_id = sRes.seasonId;
+        else delete payload.season_id;
+        const { data, error } = await sb.from('expenses').insert(payload).select().single();
         if (error) throw new DirectApiError(error.message, 400);
         return data as unknown as T;
       }
@@ -1676,12 +1886,11 @@ export async function directRequest<T>(
       if (upperMethod === 'PUT') {
         const parsed = expenseSchema.safeParse(body);
         if (!parsed.success) throw new DirectApiError(zodErrorMsg(parsed.error), 400);
-        const { data, error } = await sb
-          .from('expenses')
-          .update({ ...parsed.data, amount: round2(parsed.data.amount) })
-          .eq('id', id)
-          .select()
-          .single();
+        const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.expense_date);
+        const payload: Record<string, unknown> = { ...parsed.data, amount: round2(parsed.data.amount) };
+        if (sRes.hasColumn) payload.season_id = sRes.seasonId;
+        else delete payload.season_id;
+        const { data, error } = await sb.from('expenses').update(payload).eq('id', id).select().single();
         if (error) throw new DirectApiError(error.message, 400);
         return data as unknown as T;
       }
@@ -1694,35 +1903,43 @@ export async function directRequest<T>(
 
     /* -------- Computed Dashboards & Reports -------- */
     if (upperMethod === 'GET' && pathname === '/api/seeds') {
-      const [products, invoices, invoiceItems] = await Promise.all([
+      const seasonParam = String(query.get('season') || 'all');
+      const [products, rawInvoices, invoiceItems] = await Promise.all([
         fetchAllRows<Product>(sb, 'products', 'name', true),
         fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
         fetchAllRows<InvoiceItem>(sb, 'invoice_items'),
       ]);
+      const invoices = filterBySeason(rawInvoices, seasonParam);
       return computeSeedsDashboard(products, invoices, invoiceItems) as unknown as T;
     }
 
     if (upperMethod === 'GET' && pathname === '/api/analytics') {
-      const [invoices, supplierInvoices] = await Promise.all([
+      const seasonParam = String(query.get('season') || 'all');
+      const [rawInvoices, rawSupplierInvoices] = await Promise.all([
         fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
         fetchAllRows<SupplierInvoice>(sb, 'supplier_invoices', 'bill_date', false),
       ]);
-      return computeAnalyticsData(invoices, supplierInvoices) as unknown as T;
+      return computeAnalyticsData(
+        filterBySeason(rawInvoices, seasonParam),
+        filterBySeason(rawSupplierInvoices, seasonParam)
+      ) as unknown as T;
     }
 
     if (upperMethod === 'GET' && pathname === '/api/pnl') {
+      const seasonParam = String(query.get('season') || 'all');
       const today = todayStr();
       const from = String(query.get('from') || `${today.slice(0, 7)}-01`);
       const to = String(query.get('to') || today);
-      const [invoices, invoiceItems, products] = await Promise.all([
+      const [rawInvoices, invoiceItems, products] = await Promise.all([
         fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
         fetchAllRows<InvoiceItem>(sb, 'invoice_items'),
         fetchAllRows<Product>(sb, 'products', 'name', true),
       ]);
-      return computePnL(invoices, invoiceItems, products, from, to) as unknown as T;
+      return computePnL(filterBySeason(rawInvoices, seasonParam), invoiceItems, products, from, to) as unknown as T;
     }
 
     if (upperMethod === 'GET' && pathname === '/api/margin') {
+      const seasonParam = String(query.get('season') || 'all');
       const from = String(query.get('from') || '0000-01-01');
       const to = String(query.get('to') || '9999-12-31');
       const sortBy = String(query.get('sortBy') || 'date-desc') as
@@ -1732,16 +1949,18 @@ export async function directRequest<T>(
         | 'margin'
         | 'profit-desc'
         | 'revenue-desc';
-      const [invoices, invoiceItems, products, customers] = await Promise.all([
+      const [rawInvoices, invoiceItems, products, customers] = await Promise.all([
         fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
         fetchAllRows<InvoiceItem>(sb, 'invoice_items'),
         fetchAllRows<Product>(sb, 'products', 'name', true),
         fetchAllRows<Customer>(sb, 'customers', 'name', true),
       ]);
+      const invoices = filterBySeason(rawInvoices, seasonParam);
       return computeMarginReport({ invoices, invoiceItems, products, customers, from, to, sortBy }) as unknown as T;
     }
 
     if (upperMethod === 'GET' && pathname === '/api/shop-health') {
+      const seasonParam = String(query.get('season') || 'all');
       const preset = String(query.get('preset') || 'all') as DateRangePreset;
       const customFrom = query.get('from') || undefined;
       const customTo = query.get('to') || undefined;
@@ -1749,12 +1968,12 @@ export async function directRequest<T>(
       const [
         customers,
         products,
-        invoices,
-        returns,
+        rawInvoices,
+        rawReturns,
         suppliers,
-        supplierInvoices,
-        supplierPayments,
-        expenses,
+        rawSupplierInvoices,
+        rawSupplierPayments,
+        rawExpenses,
       ] = await Promise.all([
         fetchAllRows<Customer>(sb, 'customers'),
         fetchAllRows<Product>(sb, 'products'),
@@ -1766,7 +1985,16 @@ export async function directRequest<T>(
         fetchAllRows<Expense>(sb, 'expenses'),
       ]);
       return computeShopHealth(
-        { customers, products, invoices, returns, suppliers, supplierInvoices, supplierPayments, expenses },
+        {
+          customers,
+          products,
+          invoices: filterBySeason(rawInvoices, seasonParam),
+          returns: filterBySeason(rawReturns, seasonParam),
+          suppliers,
+          supplierInvoices: filterBySeason(rawSupplierInvoices, seasonParam),
+          supplierPayments: filterBySeason(rawSupplierPayments, seasonParam),
+          expenses: filterBySeason(rawExpenses, seasonParam),
+        },
         preset,
         customFrom,
         customTo,
@@ -1775,23 +2003,35 @@ export async function directRequest<T>(
     }
 
     if (upperMethod === 'GET' && pathname === '/api/reports') {
+      const seasonParam = String(query.get('season') || 'all');
       const today = todayStr();
       const from = String(query.get('from') || `${today.slice(0, 7)}-01`);
       const to = String(query.get('to') || today);
-      const [customers, invoices, payments, suppliers, supplierInvoices] = await Promise.all([
+      const [customers, rawInvoices, rawPayments, suppliers, rawSupplierInvoices] = await Promise.all([
         fetchAllRows<Customer>(sb, 'customers'),
         fetchAllRows<Invoice>(sb, 'invoices'),
         fetchAllRows<Payment>(sb, 'payments'),
         fetchAllRows<Supplier>(sb, 'suppliers'),
         fetchAllRows<SupplierInvoice>(sb, 'supplier_invoices'),
       ]);
-      return computeRangeReport({ customers, invoices, payments, suppliers, supplierInvoices }, from, to) as unknown as T;
+      return computeRangeReport(
+        {
+          customers,
+          invoices: filterBySeason(rawInvoices, seasonParam),
+          payments: filterBySeason(rawPayments, seasonParam),
+          suppliers,
+          supplierInvoices: filterBySeason(rawSupplierInvoices, seasonParam),
+        },
+        from,
+        to
+      ) as unknown as T;
     }
 
     /* -------- Backup / Restore / Import -------- */
     if (upperMethod === 'GET' && pathname === '/api/backup') {
       const [
         settings,
+        seasonsRes,
         customers,
         products,
         invoices,
@@ -1804,6 +2044,7 @@ export async function directRequest<T>(
         expenses,
       ] = await Promise.all([
         fetchSettings(sb),
+        fetchSeasonsSafe(sb),
         fetchAllRows(sb, 'customers'),
         fetchAllRows(sb, 'products'),
         fetchAllRows(sb, 'invoices'),
@@ -1816,9 +2057,10 @@ export async function directRequest<T>(
         fetchAllRows(sb, 'expenses'),
       ]);
       return {
-        version: 2,
+        version: 3,
         exported_at: new Date().toISOString(),
         settings,
+        seasons: seasonsRes.seasons,
         customers,
         products,
         invoices,

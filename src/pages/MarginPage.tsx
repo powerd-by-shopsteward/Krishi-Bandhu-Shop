@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { fmtDate, formatRupees, productLineLabel, todayStr } from '../shared/formatters.ts';
 import type { InvoiceMarginRow, MarginSummary } from '../shared/types.ts';
@@ -22,11 +23,12 @@ import {
 
 export function MarginPage() {
   const { settings, toast } = useApp();
+  const { selectedSeason, seasonVersion } = useSeason();
   const [preset, setPreset] = useState<'all' | 'today' | 'week' | 'month' | 'year' | 'custom'>('all');
   const [from, setFrom] = useState('2020-01-01');
   const [to, setTo] = useState(todayStr());
   const [sortBy, setSortBy] = useState('date-desc');
-  const queryUrl = `/api/margin?from=${encodeURIComponent(preset === 'all' ? '0000-01-01' : from)}&to=${encodeURIComponent(preset === 'all' ? '9999-12-31' : to)}&sortBy=${encodeURIComponent(sortBy)}`;
+  const queryUrl = `/api/margin?from=${encodeURIComponent(preset === 'all' ? '0000-01-01' : from)}&to=${encodeURIComponent(preset === 'all' ? '9999-12-31' : to)}&sortBy=${encodeURIComponent(sortBy)}&season=${encodeURIComponent(selectedSeason)}`;
   const cached = api.peek<MarginSummary>(queryUrl);
   const [data, setData] = useState<MarginSummary | null>(() => cached || null);
   const [loading, setLoading] = useState(() => !cached);
@@ -71,7 +73,7 @@ export function MarginPage() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   const kpis: [string, string | number][] = data
     ? [

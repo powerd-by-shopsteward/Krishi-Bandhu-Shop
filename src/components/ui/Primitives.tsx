@@ -3,6 +3,7 @@ import { ChevronRight, X, Printer, FileDown, Plus, LayoutGrid, List } from 'luci
 import { todayStr } from '../../shared/formatters.ts';
 import { useApp } from '../../context/AppContext.tsx';
 import { GlobalSearchBar } from './GlobalSearch.tsx';
+import { HeaderSeasonSwitcher, HeaderUndoButton } from './SeasonControls.tsx';
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'gold';
 type ButtonSize = 'sm' | 'md';
@@ -205,6 +206,8 @@ export function PageHeader({
         )}
       </div>
       <div className="flex items-center gap-2 flex-wrap shrink-0">
+        <HeaderSeasonSwitcher />
+        <HeaderUndoButton />
         <GlobalSearchBar />
         <Button
           variant={calcOpen ? 'primary' : 'secondary'}

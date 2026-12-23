@@ -25,6 +25,7 @@ import {
 import { useApp } from '../../context/AppContext.tsx';
 import { translate } from '../../shared/constants.ts';
 import { MobileGlobalSearchButton } from '../ui/GlobalSearch.tsx';
+import { HeaderUndoButton, MobileSeasonButton } from '../ui/SeasonControls.tsx';
 
 interface NavItem {
   href: string;
@@ -281,6 +282,8 @@ export function AppShell({
               <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
               <span>Invoice</span>
             </a>
+            <HeaderUndoButton compact />
+            <MobileSeasonButton />
             <MobileGlobalSearchButton />
             <button
               type="button"

@@ -1,7 +1,18 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { api } from '../lib/api.ts';
 import { DEFAULT_SETTINGS } from '../shared/constants.ts';
+import {
+  clearThemeWave,
+  drawThemeBurstSnapshot,
+  triggerThemeWave,
+} from '../components/ui/ThemeTransitionOverlay.tsx';
 import type { AuthStatusResponse, LangCode, ShopSettings, ThemeMode } from '../shared/types.ts';
+
+export interface ThemeToggleOrigin {
+  x: number;
+  y: number;
+}
 
 export type ToastKind = 'info' | 'success' | 'error';
 
@@ -30,7 +41,7 @@ interface AppContextValue {
   toasts: ToastMessage[];
   confirmState: (ConfirmOptions & { resolve: (ok: boolean) => void }) | null;
   setLang: (lang: LangCode) => void;
-  toggleTheme: () => void;
+  toggleTheme: (origin?: ThemeToggleOrigin) => void;
   setCalcOpen: React.Dispatch<React.SetStateAction<boolean>>;
   refreshSettings: () => Promise<void>;
   refreshAuth: () => Promise<void>;
@@ -101,9 +112,105 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const toggleTheme = useCallback(() => {
-    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
+  const toggleTheme = useCallback(
+    (origin?: ThemeToggleOrigin) => {
+      const nextTheme: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (prefersReduced) {
+        document.documentElement.classList.toggle('dark', nextTheme === 'dark');
+        setThemeState(nextTheme);
+        return;
+      }
+
+      const x = origin?.x ?? window.innerWidth - 96;
+      const y = origin?.y ?? 48;
+      const endRadius =
+        Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y)) + 8;
+
+      const docWithTransition = document as Document & {
+        startViewTransition?: (cb: () => void) => {
+          ready: Promise<void>;
+          finished: Promise<void>;
+        };
+      };
+
+      if (typeof docWithTransition.startViewTransition === 'function') {
+        const transition = docWithTransition.startViewTransition(() => {
+          flushSync(() => {
+            document.documentElement.classList.toggle('dark', nextTheme === 'dark');
+            setThemeState(nextTheme);
+            drawThemeBurstSnapshot({ x, y, nextTheme });
+          });
+        });
+        transition.ready
+          .then(() => {
+            document.documentElement.animate(
+              {
+                clipPath: [
+                  `circle(0px at ${x}px ${y}px)`,
+                  `circle(${endRadius}px at ${x}px ${y}px)`,
+                ],
+              },
+              {
+                duration: 1250,
+                easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+                pseudoElement: '::view-transition-new(root)',
+              }
+            );
+            document.documentElement.animate(
+              [
+                {
+                  transform: 'scale(0.06) rotate(-14deg)',
+                  transformOrigin: `${x}px ${y}px`,
+                  opacity: 0.1,
+                },
+                {
+                  transform: 'scale(0.68) rotate(-6deg)',
+                  transformOrigin: `${x}px ${y}px`,
+                  opacity: 1,
+                  offset: 0.18,
+                },
+                {
+                  transform: 'scale(1.95) rotate(6deg)',
+                  transformOrigin: `${x}px ${y}px`,
+                  opacity: 0.88,
+                  offset: 0.66,
+                },
+                {
+                  transform: 'scale(2.85) rotate(14deg)',
+                  transformOrigin: `${x}px ${y}px`,
+                  opacity: 0,
+                },
+              ],
+              {
+                duration: 1380,
+                easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+                pseudoElement: '::view-transition-new(theme-burst)',
+              }
+            );
+          })
+          .catch(() => {
+            // View transition skipped/cancelled — state already updated
+          });
+        transition.finished
+          .finally(() => {
+            clearThemeWave();
+          });
+        return;
+      }
+
+      // Fallback for browsers without View Transitions API
+      triggerThemeWave({ x, y, nextTheme, mode: 'live' });
+      window.setTimeout(() => {
+        document.documentElement.classList.toggle('dark', nextTheme === 'dark');
+        setThemeState(nextTheme);
+      }, 420);
+    },
+    [theme]
+  );
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));

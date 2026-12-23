@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
 import { formatNum, formatRupees } from '../shared/formatters.ts';
 import type { SeedsDashboardResponse } from '../shared/types.ts';
 import {
@@ -17,27 +18,29 @@ import {
 
 export function SeedsPage() {
   const { toast } = useApp();
-  const cached = api.peek<SeedsDashboardResponse>('/api/seeds');
+  const { selectedSeason, seasonVersion } = useSeason();
+  const seedsUrl = `/api/seeds?season=${encodeURIComponent(selectedSeason)}`;
+  const cached = api.peek<SeedsDashboardResponse>(seedsUrl);
   const [data, setData] = useState<SeedsDashboardResponse | null>(() => cached || null);
   const [loading, setLoading] = useState(() => !cached);
   const [viewMode, setViewMode] = useViewMode('seeds', 'list');
-  const { visibleCount, loadMore } = useVisibleCount('seeds');
+  const { visibleCount, loadMore } = useVisibleCount(`seeds-${selectedSeason}`);
 
   const load = useCallback(async () => {
-    if (!api.peek<SeedsDashboardResponse>('/api/seeds')) setLoading(true);
+    if (!api.peek<SeedsDashboardResponse>(seedsUrl)) setLoading(true);
     try {
-      const res = await api.get<SeedsDashboardResponse>('/api/seeds');
+      const res = await api.get<SeedsDashboardResponse>(seedsUrl);
       setData(res);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed loading seeds data', 'error');
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [seedsUrl, toast]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   if (loading) return <LoadingState label="Loading seeds dashboard..." />;
   if (!data) return <EmptyState title="Unable to load seeds data" />;

@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext.tsx';
+import { SeasonProvider, useSeason } from './context/SeasonContext.tsx';
 import { AppShell } from './components/layout/AppShell.tsx';
 import { CalculatorWidget } from './components/ui/CalculatorWidget.tsx';
 import { ConfirmDialog, LoadingState, ToastContainer } from './components/ui/Primitives.tsx';
+import { NoActiveSeasonModal, SeasonManagerModal } from './components/ui/SeasonControls.tsx';
+import { ThemeTransitionOverlay } from './components/ui/ThemeTransitionOverlay.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { PortalPage } from './pages/PortalPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
@@ -36,6 +39,7 @@ function parseHash(rawHash: string): { path: string; params: URLSearchParams } {
 
 function AppRouter() {
   const { authLoading, authenticated, setCalcOpen } = useApp();
+  const { performUndo } = useSeason();
   const [hash, setHash] = useState(() => window.location.hash || '#/');
 
   useEffect(() => {
@@ -52,19 +56,26 @@ function AppRouter() {
         setCalcOpen((prev) => !prev);
         return;
       }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      const isEditingText =
+        tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target?.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+        if (isEditingText) return;
+        e.preventDefault();
+        void performUndo();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'i') {
-        const target = e.target as HTMLElement | null;
-        const tag = target?.tagName?.toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
-          return;
-        }
+        if (isEditingText) return;
         e.preventDefault();
         window.location.hash = '#/invoice/new';
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [authenticated, setCalcOpen]);
+  }, [authenticated, setCalcOpen, performUndo]);
 
   const { path, params } = parseHash(hash);
 
@@ -116,6 +127,8 @@ function AppRouter() {
     <AppShell currentHash={hash}>
       {page}
       <CalculatorWidget />
+      <SeasonManagerModal />
+      <NoActiveSeasonModal />
       <ToastContainer />
       <ConfirmDialog />
     </AppShell>
@@ -125,7 +138,10 @@ function AppRouter() {
 export default function App() {
   return (
     <AppProvider>
-      <AppRouter />
+      <SeasonProvider>
+        <AppRouter />
+      </SeasonProvider>
+      <ThemeTransitionOverlay />
     </AppProvider>
   );
 }

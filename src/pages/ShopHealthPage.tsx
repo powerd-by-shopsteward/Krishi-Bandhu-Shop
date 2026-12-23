@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ChartConfiguration } from 'chart.js';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { fmtDate, formatRupees, todayStr } from '../shared/formatters.ts';
 import type { DateRangePreset, ShopHealthResponse } from '../shared/types.ts';
@@ -25,6 +26,7 @@ function deltaPct(curr: number, prev?: number): string | null {
 
 export function ShopHealthPage() {
   const { settings, theme, toast } = useApp();
+  const { selectedSeason, seasonVersion } = useSeason();
   const [preset, setPreset] = useState<DateRangePreset>('month');
   const [customFrom, setCustomFrom] = useState(`${todayStr().slice(0, 7)}-01`);
   const [customTo, setCustomTo] = useState(todayStr());
@@ -39,6 +41,7 @@ export function ShopHealthPage() {
       const qs = new URLSearchParams({
         preset,
         includeSupplierDue: String(includeSupplierDue),
+        season: selectedSeason,
       });
       if (preset === 'custom') {
         qs.set('from', customFrom);
@@ -51,11 +54,11 @@ export function ShopHealthPage() {
     } finally {
       setLoading(false);
     }
-  }, [preset, customFrom, customTo, includeSupplierDue, toast]);
+  }, [preset, customFrom, customTo, includeSupplierDue, selectedSeason, toast]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   const isDark = theme === 'dark';
   const tickColor = isDark ? '#94a3b8' : '#475569';

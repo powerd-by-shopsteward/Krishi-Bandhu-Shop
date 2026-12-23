@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, MessageCircle, Share2, Printer } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport, shareCustomerStatementPdf } from '../lib/reports.ts';
 import { buildEscPosStatementText } from '../lib/printer.ts';
 import {
@@ -14,7 +15,9 @@ import {
   todayStr,
   txDateTime,
 } from '../shared/formatters.ts';
+import { SEASON_ALL, computeCustomerSeasonTotals, filterBySeason } from '../shared/seasons.ts';
 import type { Customer, Invoice, Payment, PaymentMode, StatementEntry } from '../shared/types.ts';
+import { SeasonOverrideSelect } from '../components/ui/SeasonControls.tsx';
 import {
   Button,
   Card,
@@ -33,6 +36,7 @@ import { CustomerFormModal } from './CustomersPage.tsx';
 
 export function CustomerProfilePage({ id }: { id: string }) {
   const { settings, toast, confirmAction } = useApp();
+  const { selectedSeason, selectedSeasonLabel, seasonsConfigured, seasonVersion, ensureSeasonOrPrompt, pushUndo } = useSeason();
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -48,10 +52,12 @@ export function CustomerProfilePage({ id }: { id: string }) {
   const [payMode, setPayMode] = useState<PaymentMode>('cash');
   const [payDate, setPayDate] = useState(todayStr());
   const [payTime, setPayTime] = useState('');
+  const [paySeasonOverride, setPaySeasonOverride] = useState<string | null | undefined>(undefined);
 
   const [oldDueAmount, setOldDueAmount] = useState('');
   const [oldDueDate, setOldDueDate] = useState(todayStr());
   const [oldDueTime, setOldDueTime] = useState('');
+  const [oldDueSeasonOverride, setOldDueSeasonOverride] = useState<string | null | undefined>(undefined);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -75,17 +81,25 @@ export function CustomerProfilePage({ id }: { id: string }) {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   if (loading) return <LoadingState label="Loading customer..." />;
   if (!customer) return <EmptyState title="Customer not found" />;
 
   const shareUrl = buildShareUrl(customer.share_token);
+  const showSeasonSplit = seasonsConfigured && selectedSeason !== SEASON_ALL;
+  const seasonStats = showSeasonSplit
+    ? computeCustomerSeasonTotals(invoices, payments, selectedSeason)
+    : null;
+  const displayedInvoices = showSeasonSplit ? filterBySeason(invoices, selectedSeason) : invoices;
+  const displayedPayments = showSeasonSplit ? filterBySeason(payments, selectedSeason) : payments;
 
   async function savePayment(e: React.FormEvent) {
     e.preventDefault();
+    const guard = await ensureSeasonOrPrompt('payment', paySeasonOverride);
+    if (!guard.proceed) return;
     try {
-      const payload = {
+      const payload: Record<string, unknown> = {
         customer_id: customer!.id,
         amount: Number(payAmount),
         mode: payMode,
@@ -93,8 +107,35 @@ export function CustomerProfilePage({ id }: { id: string }) {
         tx_time: payTime,
         notes: '',
       };
-      if (editingPay) await api.put(`/api/payments/${editingPay.id}`, payload);
-      else await api.post('/api/payments', payload);
+      if (guard.seasonId !== undefined) payload.season_id = guard.seasonId;
+      else if (paySeasonOverride !== undefined) payload.season_id = paySeasonOverride;
+
+      if (editingPay) {
+        const prev = editingPay;
+        await api.put(`/api/payments/${editingPay.id}`, payload);
+        pushUndo({
+          label: `Edit payment ${formatRupees(prev.amount)}`,
+          undo: async () => {
+            await api.put(`/api/payments/${prev.id}`, {
+              customer_id: prev.customer_id,
+              amount: prev.amount,
+              mode: prev.mode,
+              payment_date: prev.payment_date,
+              tx_time: prev.tx_time || '',
+              notes: prev.notes || '',
+              ...(prev.season_id !== undefined ? { season_id: prev.season_id } : {}),
+            });
+          },
+        });
+      } else {
+        const created = await api.post<Payment>('/api/payments', payload);
+        pushUndo({
+          label: `Payment ${formatRupees(created.amount)} (${customer!.name})`,
+          undo: async () => {
+            await api.del(`/api/payments/${created.id}`);
+          },
+        });
+      }
       toast(editingPay ? 'Payment updated' : 'Payment recorded', 'success');
       setPayOpen(false);
       void load();
@@ -112,6 +153,20 @@ export function CustomerProfilePage({ id }: { id: string }) {
     if (!ok) return;
     try {
       await api.del(`/api/payments/${p.id}`);
+      pushUndo({
+        label: `Delete payment ${formatRupees(p.amount)}`,
+        undo: async () => {
+          await api.post('/api/payments', {
+            customer_id: p.customer_id,
+            amount: p.amount,
+            mode: p.mode,
+            payment_date: p.payment_date,
+            tx_time: p.tx_time || '',
+            notes: p.notes || '',
+            ...(p.season_id !== undefined ? { season_id: p.season_id } : {}),
+          });
+        },
+      });
       toast('Payment deleted', 'success');
       void load();
     } catch (err) {
@@ -121,11 +176,23 @@ export function CustomerProfilePage({ id }: { id: string }) {
 
   async function saveOldDue(e: React.FormEvent) {
     e.preventDefault();
+    const guard = await ensureSeasonOrPrompt('old due', oldDueSeasonOverride);
+    if (!guard.proceed) return;
     try {
-      await api.post(`/api/customers/${customer!.id}/old-due`, {
+      const payload: Record<string, unknown> = {
         amount: Number(oldDueAmount),
         invoice_date: oldDueDate,
         tx_time: oldDueTime,
+      };
+      if (guard.seasonId !== undefined) payload.season_id = guard.seasonId;
+      else if (oldDueSeasonOverride !== undefined) payload.season_id = oldDueSeasonOverride;
+
+      const created = await api.post<Invoice>(`/api/customers/${customer!.id}/old-due`, payload);
+      pushUndo({
+        label: `Old due ${formatRupees(oldDueAmount)} (${customer!.name})`,
+        undo: async () => {
+          await api.del(`/api/invoices/${created.id}`);
+        },
       });
       toast('Old due added', 'success');
       setOldDueOpen(false);
@@ -237,22 +304,33 @@ export function CustomerProfilePage({ id }: { id: string }) {
         }
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${showSeasonSplit ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3 sm:gap-4`}>
         <KpiCard
           label="Total bought"
           value={formatRupees(customer.total_bought)}
+          sub={showSeasonSplit && seasonStats ? `${selectedSeasonLabel}: ${formatRupees(seasonStats.bought)}` : 'all time'}
           darkValueClass="dark:text-sky-400"
         />
         <KpiCard
           label="Total paid"
           value={formatRupees(customer.total_paid)}
+          sub={showSeasonSplit && seasonStats ? `${selectedSeasonLabel}: ${formatRupees(seasonStats.paid)}` : 'all time'}
           darkValueClass="dark:text-emerald-400"
         />
         <KpiCard
-          label="Due"
+          label="Overall Due"
           value={formatRupees(customer.due)}
+          sub="Carried forward · real khata"
           darkValueClass="dark:text-red-400"
         />
+        {showSeasonSplit && seasonStats && (
+          <KpiCard
+            label={`${selectedSeasonLabel} Due`}
+            value={formatRupees(seasonStats.due)}
+            sub={`This season billed minus paid`}
+            darkValueClass="dark:text-amber-400"
+          />
+        )}
       </div>
 
       <Card className="flex flex-wrap gap-2">
@@ -284,6 +362,7 @@ export function CustomerProfilePage({ id }: { id: string }) {
             setOldDueAmount('');
             setOldDueDate(todayStr());
             setOldDueTime('');
+            setOldDueSeasonOverride(undefined);
             setOldDueOpen(true);
           }}
         >
@@ -297,6 +376,7 @@ export function CustomerProfilePage({ id }: { id: string }) {
             setPayMode('cash');
             setPayDate(todayStr());
             setPayTime('');
+            setPaySeasonOverride(undefined);
             setPayOpen(true);
           }}
         >
@@ -306,12 +386,14 @@ export function CustomerProfilePage({ id }: { id: string }) {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
-          <h2 className="font-display text-sm font-semibold mb-3">Invoices</h2>
-          {invoices.length === 0 ? (
-            <EmptyState title="No invoices yet" />
+          <h2 className="font-display text-sm font-semibold mb-3">
+            Invoices {showSeasonSplit ? `· ${selectedSeasonLabel}` : ''}
+          </h2>
+          {displayedInvoices.length === 0 ? (
+            <EmptyState title={showSeasonSplit ? 'No invoices in this season' : 'No invoices yet'} />
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {invoices.map((inv) => (
+              {displayedInvoices.map((inv) => (
                 <div key={inv.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
                   <div>
                     <a
@@ -337,12 +419,14 @@ export function CustomerProfilePage({ id }: { id: string }) {
         </Card>
 
         <Card>
-          <h2 className="font-display text-sm font-semibold mb-3">Payments</h2>
-          {payments.length === 0 ? (
-            <EmptyState title="No payments yet" />
+          <h2 className="font-display text-sm font-semibold mb-3">
+            Payments {showSeasonSplit ? `· ${selectedSeasonLabel}` : ''}
+          </h2>
+          {displayedPayments.length === 0 ? (
+            <EmptyState title={showSeasonSplit ? 'No payments in this season' : 'No payments yet'} />
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {payments.map((p) => (
+              {displayedPayments.map((p) => (
                 <div key={p.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
                   <div>
                     <div className="font-mono tabular-nums font-medium text-emerald-700 dark:text-emerald-400">
@@ -363,6 +447,7 @@ export function CustomerProfilePage({ id }: { id: string }) {
                         setPayMode(p.mode);
                         setPayDate(p.payment_date);
                         setPayTime(p.tx_time || '');
+                        setPaySeasonOverride(p.season_id ?? undefined);
                         setPayOpen(true);
                       }}
                     >
@@ -486,6 +571,10 @@ export function CustomerProfilePage({ id }: { id: string }) {
               <option value="cheque">cheque</option>
             </Select>
           </div>
+          <SeasonOverrideSelect
+            value={paySeasonOverride}
+            onChange={setPaySeasonOverride}
+          />
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={() => setPayOpen(false)}>
               Cancel
@@ -520,6 +609,10 @@ export function CustomerProfilePage({ id }: { id: string }) {
               onChange={(e) => setOldDueAmount(e.target.value)}
             />
           </div>
+          <SeasonOverrideSelect
+            value={oldDueSeasonOverride}
+            onChange={setOldDueSeasonOverride}
+          />
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" onClick={() => setOldDueOpen(false)}>
               Cancel

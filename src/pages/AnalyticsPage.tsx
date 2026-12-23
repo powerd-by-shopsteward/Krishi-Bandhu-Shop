@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { formatRupees } from '../shared/formatters.ts';
 import type { AnalyticsResponse } from '../shared/types.ts';
@@ -54,6 +55,7 @@ function createCrosshairPlugin(isDark: boolean): Plugin {
 
 export function AnalyticsPage() {
   const { settings, theme, toast } = useApp();
+  const { selectedSeason, seasonVersion } = useSeason();
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [range, setRange] = useState<TrendRange>('30d');
@@ -62,18 +64,18 @@ export function AnalyticsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get<AnalyticsResponse>('/api/analytics');
+      const res = await api.get<AnalyticsResponse>(`/api/analytics?season=${encodeURIComponent(selectedSeason)}`);
       setData(res);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Failed loading analytics', 'error');
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [selectedSeason, toast]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   const isDark = theme === 'dark';
   const tickColor = isDark ? '#8a8a8a' : '#64748b';

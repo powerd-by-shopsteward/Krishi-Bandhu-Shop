@@ -68,10 +68,33 @@ export interface ProductWithComputed extends Product {
   retailValue: number;
 }
 
+export interface Season {
+  id: string;
+  name: string;
+  status: 'active' | 'ended';
+  started_at: string;
+  ended_at: string | null;
+  notes: string;
+  created_at?: string;
+}
+
+export interface SeasonSalesBreakdownRow {
+  seasonId: string;
+  name: string;
+  status: 'active' | 'ended' | 'untagged';
+  started_at?: string;
+  ended_at?: string | null;
+  invoiceCount: number;
+  totalSales: number;
+  totalPaid: number;
+  totalDue: number;
+}
+
 export interface Invoice {
   id: string;
   invoice_no: string;
   customer_id: string | null;
+  season_id?: string | null;
   subtotal: number;
   discount: number;
   total: number;
@@ -128,6 +151,7 @@ export interface ProductBatch {
 export interface Payment {
   id: string;
   customer_id: string;
+  season_id?: string | null;
   amount: number;
   mode: PaymentMode;
   notes: string;
@@ -189,6 +213,7 @@ export interface SupplierInvoiceItem {
 export interface SupplierInvoice {
   id: string;
   supplier_id: string;
+  season_id?: string | null;
   bill_no: string;
   bill_date: string;
   tx_time: string;
@@ -207,6 +232,7 @@ export interface SupplierInvoice {
 export interface SupplierPayment {
   id: string;
   supplier_id: string;
+  season_id?: string | null;
   amount: number;
   mode: PaymentMode;
   notes: string;
@@ -219,6 +245,7 @@ export interface ReturnRecord {
   id: string;
   invoice_id: string | null;
   customer_id: string | null;
+  season_id?: string | null;
   product_id: string | null;
   product_name: string;
   unit: string;
@@ -233,6 +260,7 @@ export interface ReturnRecord {
 
 export interface Expense {
   id: string;
+  season_id?: string | null;
   category: string;
   amount: number;
   notes: string;
@@ -457,6 +485,7 @@ export interface FullBackupPayload {
   version: number;
   exported_at: string;
   settings: ShopSettings;
+  seasons?: Season[];
   customers: Customer[];
   products: Product[];
   invoices: Invoice[];

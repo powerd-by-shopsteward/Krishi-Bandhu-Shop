@@ -433,6 +433,29 @@ alter table public.invoice_items add column if not exists cogs_total numeric(14,
 alter table public.invoice_items add column if not exists batch_allocations jsonb not null default '[]'::jsonb;
 alter table public.customers add column if not exists farmer_id text default '';
 
+-- Seasons table for season-wise accounting (with universal All Time toggle)
+create table if not exists public.seasons (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  status text not null default 'active' check (status in ('active', 'ended')),
+  started_at date not null default current_date,
+  ended_at date,
+  notes text default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_seasons_started_at on public.seasons (started_at desc);
+alter table public.invoices add column if not exists season_id uuid references public.seasons(id) on delete set null;
+alter table public.payments add column if not exists season_id uuid references public.seasons(id) on delete set null;
+alter table public.supplier_invoices add column if not exists season_id uuid references public.seasons(id) on delete set null;
+alter table public.supplier_payments add column if not exists season_id uuid references public.seasons(id) on delete set null;
+alter table public.returns add column if not exists season_id uuid references public.seasons(id) on delete set null;
+alter table public.expenses add column if not exists season_id uuid references public.seasons(id) on delete set null;
+revoke all on table public.seasons from anon;
+grant select, insert, update, delete on table public.seasons to authenticated;
+alter table public.seasons enable row level security;
+drop policy if exists "authenticated_all_seasons" on public.seasons;
+create policy "authenticated_all_seasons" on public.seasons for all to authenticated using (true) with check (true);
+
 grant usage, select on all sequences in schema public to authenticated;
 alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
 alter default privileges in schema public grant usage, select on sequences to authenticated;

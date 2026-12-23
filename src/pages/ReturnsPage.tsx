@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
+import { SeasonOverrideSelect } from '../components/ui/SeasonControls.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { fmtDate, formatRupees, productLineLabel, todayStr } from '../shared/formatters.ts';
 import type { Invoice, InvoiceItem, ReturnRecord } from '../shared/types.ts';
@@ -33,11 +35,13 @@ interface ReturnableInvoice extends Invoice {
 
 export function ReturnsPage() {
   const { settings, toast, confirmAction } = useApp();
+  const { selectedSeason, seasonVersion, ensureSeasonOrPrompt, pushUndo } = useSeason();
+  const retUrl = `/api/returns?season=${encodeURIComponent(selectedSeason)}`;
   const cached = api.peek<{
     returns: ReturnRow[];
     returnableInvoices: ReturnableInvoice[];
     summary: { count: number; totalRefunded: number };
-  }>('/api/returns');
+  }>(retUrl);
   const [returns, setReturns] = useState<ReturnRow[]>(() => cached?.returns || []);
   const [returnableInvoices, setReturnableInvoices] = useState<ReturnableInvoice[]>(
     () => cached?.returnableInvoices || []
@@ -45,7 +49,7 @@ export function ReturnsPage() {
   const [summary, setSummary] = useState(() => cached?.summary || { count: 0, totalRefunded: 0 });
   const [loading, setLoading] = useState(() => !cached);
   const [viewMode, setViewMode] = useViewMode('returns', 'list');
-  const { visibleCount, loadMore } = useVisibleCount('returns');
+  const { visibleCount, loadMore } = useVisibleCount(`returns-${selectedSeason}`);
 
   const [selectedInvId, setSelectedInvId] = useState('');
   const [selectedItemIdx, setSelectedItemIdx] = useState<number | null>(null);
@@ -54,16 +58,17 @@ export function ReturnsPage() {
   const [reason, setReason] = useState('');
   const [date, setDate] = useState(todayStr());
   const [time, setTime] = useState('');
+  const [seasonOverride, setSeasonOverride] = useState<string | null | undefined>(undefined);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
-    if (!api.peek('/api/returns')) setLoading(true);
+    if (!api.peek(retUrl)) setLoading(true);
     try {
       const res = await api.get<{
         returns: ReturnRow[];
         returnableInvoices: ReturnableInvoice[];
         summary: { count: number; totalRefunded: number };
-      }>('/api/returns');
+      }>(retUrl);
       setReturns(res.returns);
       setReturnableInvoices(res.returnableInvoices);
       setSummary(res.summary);
@@ -72,11 +77,11 @@ export function ReturnsPage() {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [retUrl, toast]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   const invoiceOptions: SearchSelectOption[] = useMemo(
     () =>
@@ -104,9 +109,11 @@ export function ReturnsPage() {
       toast('Select an invoice and an item to return', 'error');
       return;
     }
+    const guard = await ensureSeasonOrPrompt('return', seasonOverride);
+    if (!guard.proceed) return;
     setSaving(true);
     try {
-      await api.post('/api/returns', {
+      const payload: Record<string, unknown> = {
         invoice_id: selectedInvoice.id,
         product_id: selectedItem.product_id,
         product_name: selectedItem.product_name,
@@ -116,6 +123,16 @@ export function ReturnsPage() {
         reason: reason.trim(),
         return_date: date,
         tx_time: time,
+      };
+      if (guard.seasonId !== undefined) payload.season_id = guard.seasonId;
+      else if (seasonOverride !== undefined) payload.season_id = seasonOverride;
+
+      const created = await api.post<ReturnRecord>('/api/returns', payload);
+      pushUndo({
+        label: `Return "${created.product_name}"`,
+        undo: async () => {
+          await api.del(`/api/returns/${created.id}`);
+        },
       });
       toast('Return saved, stock restored, and credit note issued', 'success');
       setSelectedInvId('');
@@ -123,6 +140,7 @@ export function ReturnsPage() {
       setQty('1');
       setAmount('0');
       setReason('');
+      setSeasonOverride(undefined);
       void load();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Return failed', 'error');
@@ -273,6 +291,7 @@ export function ReturnsPage() {
                 </div>
               </div>
               <DateTimeFields date={date} time={time} onDateChange={setDate} onTimeChange={setTime} dateLabel="Return Date" />
+              <SeasonOverrideSelect value={seasonOverride} onChange={setSeasonOverride} />
               <div className="flex justify-end">
                 <Button type="submit" disabled={saving}>
                   {saving ? 'Saving...' : 'Process Return & Restore Stock'}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FileDown, FileSpreadsheet, Lightbulb, Printer } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { fmtDate, formatRupees, todayStr, txDate } from '../shared/formatters.ts';
 import type { Expense, RangeReportResponse, ReturnRecord } from '../shared/types.ts';
@@ -66,6 +67,7 @@ function downloadCsvFile(fileName: string, head: string[], rows: (string | numbe
 
 export function ReportsPage() {
   const { settings, toast } = useApp();
+  const { selectedSeason, seasonVersion } = useSeason();
   const today = todayStr();
   const [preset, setPreset] = useState<PresetKey>('month');
   const [from, setFrom] = useState(`${today.slice(0, 7)}-01`);
@@ -73,19 +75,21 @@ export function ReportsPage() {
   const [activeTab, setActiveTab] = useState<ReportTab>('sales');
   const [search, setSearch] = useState('');
 
-  const reportUrl = `/api/reports?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
-  const expenseUrl = `/api/expenses?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+  const sQuery = encodeURIComponent(selectedSeason);
+  const reportUrl = `/api/reports?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&season=${sQuery}`;
+  const expenseUrl = `/api/expenses?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&season=${sQuery}`;
+  const returnsUrl = `/api/returns?season=${sQuery}`;
 
   const cachedReport = api.peek<RangeReportResponse>(reportUrl);
   const cachedExpenses = api.peek<ExpensesResponse>(expenseUrl);
-  const cachedReturns = api.peek<{ returns: ReturnRow[] }>('/api/returns');
+  const cachedReturns = api.peek<{ returns: ReturnRow[] }>(returnsUrl);
 
   const [data, setData] = useState<RangeReportResponse | null>(() => cachedReport || null);
   const [expensesData, setExpensesData] = useState<ExpensesResponse | null>(() => cachedExpenses || null);
   const [allReturns, setAllReturns] = useState<ReturnRow[]>(() => cachedReturns?.returns || []);
   const [loading, setLoading] = useState(() => !cachedReport);
 
-  const { visibleCount, loadMore } = useVisibleCount(`${activeTab}|${from}|${to}|${search}`);
+  const { visibleCount, loadMore } = useVisibleCount(`${activeTab}|${from}|${to}|${search}|${selectedSeason}`);
 
   const load = useCallback(async () => {
     if (!api.peek<RangeReportResponse>(reportUrl)) setLoading(true);
@@ -93,7 +97,7 @@ export function ReportsPage() {
       const [rep, exp, ret] = await Promise.all([
         api.get<RangeReportResponse>(reportUrl),
         api.get<ExpensesResponse>(expenseUrl).catch(() => null),
-        api.get<{ returns: ReturnRow[] }>('/api/returns').catch(() => null),
+        api.get<{ returns: ReturnRow[] }>(returnsUrl).catch(() => null),
       ]);
       setData(rep);
       if (exp) setExpensesData(exp);
@@ -103,11 +107,11 @@ export function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [reportUrl, expenseUrl, toast]);
+  }, [reportUrl, expenseUrl, returnsUrl, toast]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   function applyPreset(next: PresetKey) {
     setPreset(next);

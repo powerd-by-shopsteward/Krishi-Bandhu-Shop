@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { fmtDate, formatRupees, txDate } from '../shared/formatters.ts';
 import type { Invoice } from '../shared/types.ts';
@@ -28,10 +29,12 @@ interface InvoiceRow extends Invoice {
 
 export function InvoicesPage() {
   const { settings, toast, confirmAction } = useApp();
+  const { selectedSeason, seasonVersion } = useSeason();
+  const invUrl = `/api/invoices?season=${encodeURIComponent(selectedSeason)}`;
   const cached = api.peek<{
     invoices: InvoiceRow[];
     summary: { count: number; totalSales: number; totalPaid: number; totalDue: number };
-  }>('/api/invoices');
+  }>(invUrl);
   const [invoices, setInvoices] = useState<InvoiceRow[]>(() => cached?.invoices || []);
   const [summary, setSummary] = useState(
     () => cached?.summary || { count: 0, totalSales: 0, totalPaid: 0, totalDue: 0 }
@@ -41,15 +44,15 @@ export function InvoicesPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [sortBy, setSortBy] = useState('date-desc');
   const [viewMode, setViewMode] = useViewMode('invoices', 'list');
-  const { visibleCount, loadMore } = useVisibleCount(`${search}|${statusFilter}|${sortBy}`);
+  const { visibleCount, loadMore } = useVisibleCount(`${search}|${statusFilter}|${sortBy}|${selectedSeason}`);
 
   const load = useCallback(async () => {
-    if (!api.peek('/api/invoices')) setLoading(true);
+    if (!api.peek(invUrl)) setLoading(true);
     try {
       const res = await api.get<{
         invoices: InvoiceRow[];
         summary: { count: number; totalSales: number; totalPaid: number; totalDue: number };
-      }>('/api/invoices');
+      }>(invUrl);
       setInvoices(res.invoices);
       setSummary(res.summary);
     } catch (err) {
@@ -57,11 +60,11 @@ export function InvoicesPage() {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [invUrl, toast]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();

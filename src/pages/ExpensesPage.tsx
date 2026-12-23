@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
+import { SeasonOverrideSelect } from '../components/ui/SeasonControls.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { fmtDate, formatRupees, todayStr } from '../shared/formatters.ts';
 import type { Expense } from '../shared/types.ts';
@@ -34,6 +36,7 @@ const EXPENSE_CATEGORIES = [
 
 export function ExpensesPage() {
   const { settings, toast, confirmAction } = useApp();
+  const { selectedSeason, seasonVersion, ensureSeasonOrPrompt, pushUndo } = useSeason();
   const today = todayStr();
   const [from, setFrom] = useState(`${today.slice(0, 7)}-01`);
   const [to, setTo] = useState(today);
@@ -49,6 +52,7 @@ export function ExpensesPage() {
   const [notes, setNotes] = useState('');
   const [date, setDate] = useState(todayStr());
   const [time, setTime] = useState('');
+  const [seasonOverride, setSeasonOverride] = useState<string | null | undefined>(undefined);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -57,7 +61,7 @@ export function ExpensesPage() {
       const res = await api.get<{
         expenses: Expense[];
         total: number;
-      }>(`/api/expenses?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+      }>(`/api/expenses?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&season=${encodeURIComponent(selectedSeason)}`);
       setExpenses(res.expenses);
       setTotal(res.total);
     } catch (err) {
@@ -65,11 +69,11 @@ export function ExpensesPage() {
     } finally {
       setLoading(false);
     }
-  }, [from, to, toast]);
+  }, [from, to, selectedSeason, toast]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   function openNew() {
     setEditing(null);
@@ -78,6 +82,7 @@ export function ExpensesPage() {
     setNotes('');
     setDate(todayStr());
     setTime('');
+    setSeasonOverride(undefined);
     setModalOpen(true);
   }
 
@@ -88,25 +93,51 @@ export function ExpensesPage() {
     setNotes(ex.notes || '');
     setDate(ex.expense_date);
     setTime(ex.tx_time || '');
+    setSeasonOverride(ex.season_id ?? undefined);
     setModalOpen(true);
   }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    const guard = await ensureSeasonOrPrompt('expense', seasonOverride);
+    if (!guard.proceed) return;
     setSaving(true);
     try {
-      const payload = {
+      const payload: Record<string, unknown> = {
         category,
         amount: Number(amount),
         notes: notes.trim(),
         expense_date: date,
         tx_time: time,
       };
+      if (guard.seasonId !== undefined) payload.season_id = guard.seasonId;
+      else if (seasonOverride !== undefined) payload.season_id = seasonOverride;
+
       if (editing) {
+        const prev = editing;
         await api.put(`/api/expenses/${editing.id}`, payload);
+        pushUndo({
+          label: `Edit expense "${prev.category}"`,
+          undo: async () => {
+            await api.put(`/api/expenses/${prev.id}`, {
+              category: prev.category,
+              amount: prev.amount,
+              notes: prev.notes || '',
+              expense_date: prev.expense_date,
+              tx_time: prev.tx_time || '',
+              ...(prev.season_id !== undefined ? { season_id: prev.season_id } : {}),
+            });
+          },
+        });
         toast('Expense updated', 'success');
       } else {
-        await api.post('/api/expenses', payload);
+        const created = await api.post<Expense>('/api/expenses', payload);
+        pushUndo({
+          label: `Expense "${created.category}" (${formatRupees(created.amount)})`,
+          undo: async () => {
+            await api.del(`/api/expenses/${created.id}`);
+          },
+        });
         toast('Expense added', 'success');
       }
       setModalOpen(false);
@@ -127,6 +158,19 @@ export function ExpensesPage() {
     if (!ok) return;
     try {
       await api.del(`/api/expenses/${ex.id}`);
+      pushUndo({
+        label: `Delete expense "${ex.category}"`,
+        undo: async () => {
+          await api.post('/api/expenses', {
+            category: ex.category,
+            amount: ex.amount,
+            notes: ex.notes || '',
+            expense_date: ex.expense_date,
+            tx_time: ex.tx_time || '',
+            ...(ex.season_id !== undefined ? { season_id: ex.season_id } : {}),
+          });
+        },
+      });
       toast('Expense deleted', 'success');
       void load();
     } catch (err) {
@@ -308,6 +352,7 @@ export function ExpensesPage() {
             <Input type="number" step="0.01" min="0.01" required className="font-mono" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </div>
           <DateTimeFields date={date} time={time} onDateChange={setDate} onTimeChange={setTime} dateLabel="Expense Date" />
+          <SeasonOverrideSelect value={seasonOverride} onChange={setSeasonOverride} />
           <div>
             <Label>Notes</Label>
             <Input value={notes} onChange={(e) => setNotes(e.target.value)} />

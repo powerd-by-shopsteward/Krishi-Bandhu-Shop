@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { fmtDate, formatRupees } from '../shared/formatters.ts';
 import type { SupplierInvoice } from '../shared/types.ts';
@@ -28,10 +29,12 @@ interface PurchaseRow extends SupplierInvoice {
 
 export function PurchasesPage() {
   const { settings, toast, confirmAction } = useApp();
+  const { selectedSeason, seasonVersion } = useSeason();
+  const purUrl = `/api/purchases?season=${encodeURIComponent(selectedSeason)}`;
   const cached = api.peek<{
     bills: PurchaseRow[];
     summary: { total: number; paid: number; due: number; count: number };
-  }>('/api/purchases');
+  }>(purUrl);
   const [bills, setBills] = useState<PurchaseRow[]>(() => cached?.bills || []);
   const [summary, setSummary] = useState(
     () => cached?.summary || { total: 0, paid: 0, due: 0, count: 0 }
@@ -40,15 +43,15 @@ export function PurchasesPage() {
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState('date-desc');
   const [viewMode, setViewMode] = useViewMode('purchases', 'list');
-  const { visibleCount, loadMore } = useVisibleCount(`${search}|${sortBy}`);
+  const { visibleCount, loadMore } = useVisibleCount(`${search}|${sortBy}|${selectedSeason}`);
 
   const load = useCallback(async () => {
-    if (!api.peek('/api/purchases')) setLoading(true);
+    if (!api.peek(purUrl)) setLoading(true);
     try {
       const res = await api.get<{
         bills: PurchaseRow[];
         summary: { total: number; paid: number; due: number; count: number };
-      }>('/api/purchases');
+      }>(purUrl);
       setBills(res.bills);
       setSummary(res.summary);
     } catch (err) {
@@ -56,11 +59,11 @@ export function PurchasesPage() {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [purUrl, toast]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();

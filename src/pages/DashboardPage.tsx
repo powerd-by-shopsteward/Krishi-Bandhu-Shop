@@ -10,9 +10,11 @@ import {
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { CATEGORY_COLORS } from '../shared/constants.ts';
-import { formatNum, formatRupees, txDateTime } from '../shared/formatters.ts';
+import { fmtDate, formatNum, formatRupees, txDateTime } from '../shared/formatters.ts';
+import { SEASON_ALL, computeSeasonSalesBreakdown, filterBySeason } from '../shared/seasons.ts';
 import type { DashboardSummary, Invoice } from '../shared/types.ts';
 import { SalesTrendCard } from '../components/ui/SalesTrendCard.tsx';
 import {
@@ -31,34 +33,36 @@ type DetailModal = 'today' | 'cust-due' | 'sup-due' | 'all-sales' | null;
 
 export function DashboardPage() {
   const { settings, theme, toast } = useApp();
+  const { seasons, seasonsConfigured, selectedSeason, selectedSeasonLabel, setSelectedSeason, seasonVersion } = useSeason();
+  const dashPath = `/api/dashboard?season=${encodeURIComponent(selectedSeason)}`;
   const [data, setData] = useState<DashboardSummary | null>(() =>
-    api.peek<DashboardSummary>('/api/dashboard')
+    api.peek<DashboardSummary>(dashPath)
   );
-  const [loading, setLoading] = useState(() => !api.peek<DashboardSummary>('/api/dashboard'));
+  const [loading, setLoading] = useState(() => !api.peek<DashboardSummary>(dashPath));
   const [error, setError] = useState('');
   const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
   const [fixSql, setFixSql] = useState('');
   const [modal, setModal] = useState<DetailModal>(null);
-  const [allInvoices, setAllInvoices] = useState<(Invoice & { customerName: string })[]>(() => {
-    const c = api.peek<{ invoices: (Invoice & { customerName: string })[] }>('/api/invoices');
+  const [allTimeInvoices, setAllTimeInvoices] = useState<(Invoice & { customerName: string })[]>(() => {
+    const c = api.peek<{ invoices: (Invoice & { customerName: string })[] }>('/api/invoices?season=all');
     return c?.invoices || [];
   });
   const lowStockPager = useVisibleCount('low-stock');
-  const modalPager = useVisibleCount(modal || 'none');
+  const modalPager = useVisibleCount(`${modal || 'none'}-${selectedSeason}`);
 
   const load = useCallback(async (showSkeleton = false) => {
-    if (showSkeleton || !api.peek<DashboardSummary>('/api/dashboard')) {
+    if (showSkeleton || !api.peek<DashboardSummary>(dashPath)) {
       setLoading(true);
     }
     setError('');
     setErrorCode(undefined);
     try {
-      const res = await api.get<DashboardSummary>('/api/dashboard');
+      const res = await api.get<DashboardSummary>(dashPath);
       setData(res);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load dashboard';
       const code = err instanceof ApiError ? err.code : undefined;
-      if (!api.peek<DashboardSummary>('/api/dashboard')) {
+      if (!api.peek<DashboardSummary>(dashPath)) {
         setError(msg);
         setErrorCode(code);
         if (code === 'SUPABASE_PERMISSION_DENIED' || /permission denied/i.test(msg)) {
@@ -72,17 +76,17 @@ export function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [dashPath]);
 
   useEffect(() => {
     void load(false);
-  }, [load]);
+  }, [load, seasonVersion]);
 
   async function openSalesModal() {
     setModal('all-sales');
     try {
-      const res = await api.get<{ invoices: (Invoice & { customerName: string })[] }>('/api/invoices');
-      setAllInvoices(res.invoices);
+      const res = await api.get<{ invoices: (Invoice & { customerName: string })[] }>('/api/invoices?season=all');
+      setAllTimeInvoices(res.invoices);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not load invoices', 'error');
     }
@@ -162,9 +166,9 @@ export function DashboardPage() {
 
   const cards = [
     {
-      label: 'Total Sales',
+      label: selectedSeason === SEASON_ALL ? 'Total Sales' : `Sales · ${selectedSeasonLabel}`,
       value: formatRupees(data.totalSales),
-      sub: `${data.invoiceCount} invoices · all time`,
+      sub: `${data.invoiceCount} invoices · ${selectedSeason === SEASON_ALL ? 'all time' : selectedSeasonLabel}`,
       color: 'text-white dark:text-emerald-400',
       iconBg: 'bg-white/15 text-white dark:bg-emerald-500/15 dark:text-emerald-400',
       icon: IndianRupee,
@@ -407,59 +411,161 @@ export function DashboardPage() {
       {/* Modals */}
       <Modal
         open={modal === 'all-sales' || modal === 'today'}
-        title={modal === 'today' ? "Today's Sales" : 'All Sales'}
+        title={
+          modal === 'today'
+            ? "Today's Sales"
+            : selectedSeason === SEASON_ALL
+              ? 'Total Sales — All Time & Season Breakdown'
+              : `Total Sales — ${selectedSeasonLabel}`
+        }
         onClose={() => setModal(null)}
         maxWidth="max-w-3xl"
       >
         {(() => {
-          const list = modal === 'today' ? data.todayInvoices : allInvoices;
-          if (!list.length) return <EmptyState title="No invoices found" />;
+          const isAllSales = modal === 'all-sales';
+          const list = isAllSales
+            ? filterBySeason(allTimeInvoices, selectedSeason)
+            : data.todayInvoices;
+          const breakdown = isAllSales && seasonsConfigured
+            ? computeSeasonSalesBreakdown(allTimeInvoices, seasons)
+            : [];
+
           return (
-            <div className="overflow-x-auto max-h-[60vh]">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
-                    <th className="text-left py-2 pr-3 font-medium">Invoice</th>
-                    <th className="text-left py-2 pr-3 font-medium">Date</th>
-                    <th className="text-right py-2 pr-3 font-medium">Total</th>
-                    <th className="text-right py-2 pr-3 font-medium">Paid</th>
-                    <th className="text-right py-2 font-medium">Due</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {list.slice(0, modalPager.visibleCount).map((inv) => (
-                    <tr key={inv.id}>
-                      <td className="py-2 pr-3">
-                        <a
-                          href={`#/invoice/${inv.id}`}
-                          onClick={() => setModal(null)}
-                          className="font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
-                        >
-                          {inv.invoice_no}
-                        </a>
-                      </td>
-                      <td className="py-2 pr-3 text-xs text-slate-500 tabular-nums">
-                        {txDateTime(inv as unknown as Record<string, unknown>, 'invoice_date')}
-                      </td>
-                      <td className="py-2 pr-3 text-right font-mono tabular-nums">
-                        {formatRupees(inv.total)}
-                      </td>
-                      <td className="py-2 pr-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                        {formatRupees(inv.paid)}
-                      </td>
-                      <td className="py-2 text-right font-mono tabular-nums text-red-600 dark:text-red-400">
-                        {formatRupees(inv.due)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <LoadMoreBar
-                shown={modalPager.visibleCount}
-                total={list.length}
-                label="invoices"
-                onLoadMore={modalPager.loadMore}
-              />
+            <div className="space-y-4">
+              {isAllSales && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Current view: <strong className="text-slate-800 dark:text-slate-100">{selectedSeasonLabel}</strong>
+                  </div>
+                  <div className="font-mono tabular-nums text-base font-bold text-emerald-700 dark:text-emerald-400">
+                    {formatRupees(data.totalSales)} ({data.invoiceCount} invoices)
+                  </div>
+                </div>
+              )}
+
+              {breakdown.length > 0 && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                  <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800/60 text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center justify-between">
+                    <span>Season-wise Sales Breakdown</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSeason(SEASON_ALL)}
+                      className={`text-[11px] font-medium cursor-pointer hover:underline ${
+                        selectedSeason === SEASON_ALL
+                          ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      Show All Time
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-500">
+                          <th className="text-left px-3 py-2 font-medium">Season</th>
+                          <th className="text-left px-3 py-2 font-medium">Dates</th>
+                          <th className="text-right px-3 py-2 font-medium">Invoices</th>
+                          <th className="text-right px-3 py-2 font-medium">Sales</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                        {breakdown.map((row) => {
+                          const rowKey = row.seasonId ?? '__UNTAGGED__';
+                          const isActive =
+                            selectedSeason === (row.seasonId ?? 'untagged');
+                          return (
+                            <tr
+                              key={rowKey}
+                              onClick={() => setSelectedSeason(row.seasonId ?? 'untagged')}
+                              className={`cursor-pointer transition-colors ${
+                                isActive
+                                  ? 'bg-emerald-50/80 dark:bg-emerald-950/40'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                              }`}
+                            >
+                              <td className="px-3 py-2 font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    row.status === 'active'
+                                      ? 'bg-emerald-500'
+                                      : row.status === 'untagged'
+                                        ? 'bg-amber-500'
+                                        : 'bg-slate-300 dark:bg-slate-600'
+                                  }`}
+                                />
+                                <span>{row.name}</span>
+                              </td>
+                              <td className="px-3 py-2 text-slate-500 tabular-nums">
+                                {row.started_at
+                                  ? `${fmtDate(row.started_at)} → ${row.ended_at ? fmtDate(row.ended_at) : 'Present'}`
+                                  : '—'}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                {row.invoiceCount}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
+                                {formatRupees(row.totalSales)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {!list.length ? (
+                <EmptyState title="No invoices found for this view" />
+              ) : (
+                <div className="overflow-x-auto max-h-[50vh]">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+                        <th className="text-left py-2 pr-3 font-medium">Invoice</th>
+                        <th className="text-left py-2 pr-3 font-medium">Date</th>
+                        <th className="text-right py-2 pr-3 font-medium">Total</th>
+                        <th className="text-right py-2 pr-3 font-medium">Paid</th>
+                        <th className="text-right py-2 font-medium">Due</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {list.slice(0, modalPager.visibleCount).map((inv) => (
+                        <tr key={inv.id}>
+                          <td className="py-2 pr-3">
+                            <a
+                              href={`#/invoice/${inv.id}`}
+                              onClick={() => setModal(null)}
+                              className="font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+                            >
+                              {inv.invoice_no}
+                            </a>
+                          </td>
+                          <td className="py-2 pr-3 text-xs text-slate-500 tabular-nums">
+                            {txDateTime(inv as unknown as Record<string, unknown>, 'invoice_date')}
+                          </td>
+                          <td className="py-2 pr-3 text-right font-mono tabular-nums">
+                            {formatRupees(inv.total)}
+                          </td>
+                          <td className="py-2 pr-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                            {formatRupees(inv.paid)}
+                          </td>
+                          <td className="py-2 text-right font-mono tabular-nums text-red-600 dark:text-red-400">
+                            {formatRupees(inv.due)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <LoadMoreBar
+                    shown={modalPager.visibleCount}
+                    total={list.length}
+                    label="invoices"
+                    onLoadMore={modalPager.loadMore}
+                  />
+                </div>
+              )}
             </div>
           );
         })()}

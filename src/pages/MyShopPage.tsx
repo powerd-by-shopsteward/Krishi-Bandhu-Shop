@@ -577,10 +577,17 @@ export function MyShopPage() {
             aria-checked={theme === 'dark'}
             aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
             title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} mode`}
-            onClick={toggleTheme}
-            className="inline-flex items-center gap-2 h-8 px-2 rounded-lg bg-white dark:bg-[#1c1c1c] border border-emerald-950/12 dark:border-neutral-700 hover:border-emerald-600/40 dark:hover:border-emerald-500/40 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              toggleTheme({
+                x: rect.left + rect.width / 2,
+                y: rect.top + rect.height / 2,
+              });
+            }}
+            className="inline-flex items-center gap-2 h-8 px-2.5 rounded-lg bg-white dark:bg-[#1c1c1c] border border-emerald-950/12 dark:border-neutral-700 hover:border-emerald-500/60 dark:hover:border-emerald-400/60 hover:shadow-[0_0_0_3px_rgba(16,185,129,0.14)] active:scale-95 cursor-pointer transition-all duration-200 whitespace-nowrap shrink-0"
           >
             <img
+              key={theme}
               src={
                 theme === 'dark'
                   ? './assets/aistudio/moon_for_dark_mode_26aa4ac7.png'
@@ -588,9 +595,9 @@ export function MyShopPage() {
               }
               alt=""
               draggable={false}
-              className="w-3.5 h-3.5 object-contain"
+              className="w-3.5 h-3.5 object-contain kb-theme-icon-pop"
             />
-            <span className="text-xs font-medium text-slate-700 dark:text-neutral-200">
+            <span className="text-xs font-medium text-slate-700 dark:text-neutral-200 transition-colors duration-200">
               {theme === 'dark' ? 'Dark' : 'Light'}
             </span>
           </button>

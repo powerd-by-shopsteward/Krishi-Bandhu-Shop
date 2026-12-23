@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { fmtDate, formatRupees, todayStr } from '../shared/formatters.ts';
 import type { PnLSummary } from '../shared/types.ts';
@@ -18,6 +19,7 @@ import {
 
 export function PnLPage() {
   const { settings, toast } = useApp();
+  const { selectedSeason, seasonVersion } = useSeason();
   const today = todayStr();
   const [from, setFrom] = useState(`${today.slice(0, 7)}-01`);
   const [to, setTo] = useState(today);
@@ -28,7 +30,7 @@ export function PnLPage() {
     setLoading(true);
     try {
       const res = await api.get<PnLSummary>(
-        `/api/pnl?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
+        `/api/pnl?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&season=${encodeURIComponent(selectedSeason)}`
       );
       setData(res);
     } catch (err) {
@@ -36,11 +38,11 @@ export function PnLPage() {
     } finally {
       setLoading(false);
     }
-  }, [from, to, toast]);
+  }, [from, to, selectedSeason, toast]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   function setToday() {
     const t = todayStr();

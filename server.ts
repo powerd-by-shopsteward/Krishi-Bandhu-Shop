@@ -48,11 +48,22 @@ import {
   productSchema,
   restockSchema,
   returnSchema,
+  seasonSchema,
   settingsSchema,
   supplierInvoiceSchema,
   supplierPaymentSchema,
   supplierSchema,
 } from './server/validation.ts';
+import {
+  countSeasonRecords,
+  fetchSeasonsSafe,
+  reassignSingleRecordSeason,
+  recalcSeasonsByDateRange,
+  resolveSeasonIdForTx,
+  SEASON_TX_TABLES,
+  type SeasonTxTable,
+} from './server/seasonsDb.ts';
+import { filterBySeason } from './src/shared/seasons.ts';
 import { DEFAULT_SETTINGS } from './src/shared/constants.ts';
 import { isFutureDate, todayStr } from './src/shared/formatters.ts';
 import type {
@@ -430,6 +441,21 @@ app.get('/api/schema/grants', (_req, res) => {
   res.type('text/plain').send(PERMISSIONS_FIX_SQL);
 });
 
+app.get('/api/schema/seasons', (_req, res) => {
+  try {
+    const localPath = path.resolve(__dirname, 'supabase', 'seasons_migration.sql');
+    const cwdPath = path.resolve(process.cwd(), 'supabase', 'seasons_migration.sql');
+    const sqlPath = fs.existsSync(localPath) ? localPath : cwdPath;
+    if (!fs.existsSync(sqlPath)) {
+      res.status(404).json({ error: 'Seasons migration file not found' });
+      return;
+    }
+    res.type('text/plain').send(fs.readFileSync(sqlPath, 'utf8'));
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
 app.get('/api/schema', (_req, res) => {
   try {
     const localPath = path.resolve(__dirname, 'supabase', 'schema.sql');
@@ -595,10 +621,168 @@ app.put('/api/settings', requireAuth, async (req: AuthedRequest, res) => {
   }
 });
 
-app.get('/api/dashboard', requireAuth, async (req: AuthedRequest, res) => {
+/* -------- Seasons -------- */
+app.get('/api/seasons', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    res.json(await fetchSeasonsSafe(req.sb!));
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+app.post('/api/seasons', requireAuth, async (req: AuthedRequest, res) => {
+  const parsed = seasonSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: zodErrorMsg(parsed.error) });
+    return;
+  }
   try {
     const sb = req.sb!;
-    const [customers, products, invoices, suppliers, supplierInvoices, supplierPayments] =
+    const { seasons, configured } = await fetchSeasonsSafe(sb);
+    if (!configured) {
+      res.status(400).json({
+        error: 'Seasons table is not set up yet. Run the Seasons SQL migration in Supabase.',
+        code: 'SEASONS_NOT_CONFIGURED',
+      });
+      return;
+    }
+    if (parsed.data.status !== 'ended') {
+      for (const prev of seasons.filter((s) => s.status === 'active')) {
+        await sb
+          .from('seasons')
+          .update({ status: 'ended', ended_at: prev.ended_at || parsed.data.started_at || todayStr() })
+          .eq('id', prev.id);
+      }
+    }
+    const { data, error } = await sb
+      .from('seasons')
+      .insert({
+        name: parsed.data.name,
+        status: parsed.data.status || 'active',
+        started_at: parsed.data.started_at,
+        ended_at: parsed.data.ended_at ?? null,
+        notes: parsed.data.notes || '',
+      })
+      .select()
+      .single();
+    if (error) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    if (req.body?.recalcByDate) await recalcSeasonsByDateRange(sb);
+    res.status(201).json(data);
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+app.post('/api/seasons/recalc', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    res.json(await recalcSeasonsByDateRange(req.sb!));
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+app.post('/api/seasons/assign', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const table = String(req.body?.table || '') as SeasonTxTable;
+    const id = String(req.body?.id || '');
+    const seasonId = req.body?.season_id ? String(req.body.season_id) : null;
+    if (!SEASON_TX_TABLES.some((t) => t.table === table) || !id) {
+      res.status(400).json({ error: 'Invalid record reference' });
+      return;
+    }
+    await reassignSingleRecordSeason(req.sb!, table, id, seasonId);
+    res.json({ ok: true });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+app.put('/api/seasons/:id', requireAuth, async (req: AuthedRequest, res) => {
+  const parsed = seasonSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: zodErrorMsg(parsed.error) });
+    return;
+  }
+  try {
+    const sb = req.sb!;
+    const id = String(req.params.id);
+    const { seasons, configured } = await fetchSeasonsSafe(sb);
+    if (!configured) {
+      res.status(400).json({ error: 'Seasons table is not set up yet.' });
+      return;
+    }
+    const existing = seasons.find((s) => s.id === id);
+    if (!existing) {
+      res.status(404).json({ error: 'Season not found' });
+      return;
+    }
+    const nextStatus = parsed.data.status || existing.status;
+    if (nextStatus === 'active') {
+      for (const prev of seasons.filter((s) => s.status === 'active' && s.id !== id)) {
+        await sb
+          .from('seasons')
+          .update({ status: 'ended', ended_at: prev.ended_at || todayStr() })
+          .eq('id', prev.id);
+      }
+    }
+    const { data, error } = await sb
+      .from('seasons')
+      .update({
+        name: parsed.data.name,
+        status: nextStatus,
+        started_at: parsed.data.started_at,
+        ended_at: parsed.data.ended_at ?? null,
+        notes: parsed.data.notes || '',
+      })
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    const datesChanged =
+      existing.started_at !== parsed.data.started_at ||
+      (existing.ended_at || null) !== (parsed.data.ended_at || null);
+    let recalcUpdated = 0;
+    if (datesChanged || req.body?.recalcByDate) {
+      recalcUpdated = (await recalcSeasonsByDateRange(sb)).updated;
+    }
+    res.json({ ...data, recalcUpdated });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+app.delete('/api/seasons/:id', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const id = String(req.params.id);
+    const count = await countSeasonRecords(req.sb!, id);
+    if (count > 0) {
+      res.status(400).json({
+        error: `Cannot delete season with ${count} linked records. Reassign them first.`,
+      });
+      return;
+    }
+    const { error } = await req.sb!.from('seasons').delete().eq('id', id);
+    if (error) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
+app.get('/api/dashboard', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const seasonParam = String(req.query.season || 'all');
+    const sb = req.sb!;
+    const [customers, products, rawInvoices, suppliers, rawSupplierInvoices, rawSupplierPayments] =
       await Promise.all([
         fetchAllRows<Customer>(sb, 'customers', 'created_at', false),
         fetchAllRows<Product>(sb, 'products', 'name', true),
@@ -607,16 +791,28 @@ app.get('/api/dashboard', requireAuth, async (req: AuthedRequest, res) => {
         fetchAllRows<SupplierInvoice>(sb, 'supplier_invoices', 'bill_date', false),
         fetchAllRows<SupplierPayment>(sb, 'supplier_payments', 'payment_date', false),
       ]);
-    res.json(
-      computeDashboardSummary({
-        customers,
-        products,
-        invoices,
-        suppliers,
-        supplierInvoices,
-        supplierPayments,
-      })
-    );
+    const summary = computeDashboardSummary({
+      customers,
+      products,
+      invoices: filterBySeason(rawInvoices, seasonParam),
+      suppliers,
+      supplierInvoices: filterBySeason(rawSupplierInvoices, seasonParam),
+      supplierPayments: filterBySeason(rawSupplierPayments, seasonParam),
+    });
+    const allTimeSup = computeDashboardSummary({
+      customers,
+      products,
+      invoices: rawInvoices,
+      suppliers,
+      supplierInvoices: rawSupplierInvoices,
+      supplierPayments: rawSupplierPayments,
+    });
+    res.json({
+      ...summary,
+      supplierDue: allTimeSup.supplierDue,
+      suppliersWithDue: allTimeSup.suppliersWithDue,
+      suppliersDueList: allTimeSup.suppliersDueList,
+    });
   } catch (err) {
     handleError(res, err);
   }
@@ -760,20 +956,23 @@ app.post('/api/customers/:id/old-due', requireAuth, async (req: AuthedRequest, r
   }
   try {
     const amt = round2(parsed.data.amount);
+    const sRes = await resolveSeasonIdForTx(req.sb!, parsed.data.season_id, parsed.data.invoice_date);
+    const oldDuePayload: Record<string, unknown> = {
+      invoice_no: `OLD-${Date.now().toString().slice(-6)}`,
+      customer_id: parsed.data.customer_id,
+      subtotal: amt,
+      discount: 0,
+      total: amt,
+      paid: 0,
+      due: amt,
+      notes: 'Opening Balance / Old Due',
+      invoice_date: parsed.data.invoice_date,
+      tx_time: parsed.data.tx_time,
+    };
+    if (sRes.hasColumn) oldDuePayload.season_id = sRes.seasonId;
     const { data, error } = await req
       .sb!.from('invoices')
-      .insert({
-        invoice_no: `OLD-${Date.now().toString().slice(-6)}`,
-        customer_id: parsed.data.customer_id,
-        subtotal: amt,
-        discount: 0,
-        total: amt,
-        paid: 0,
-        due: amt,
-        notes: 'Opening Balance / Old Due',
-        invoice_date: parsed.data.invoice_date,
-        tx_time: parsed.data.tx_time,
-      })
+      .insert(oldDuePayload)
       .select()
       .single();
     if (error) {
@@ -798,7 +997,17 @@ app.post('/api/payments', requireAuth, async (req: AuthedRequest, res) => {
     return;
   }
   try {
-    const { data, error } = await req.sb!.from('payments').insert(parsed.data).select().single();
+    const sRes = await resolveSeasonIdForTx(req.sb!, parsed.data.season_id, parsed.data.payment_date);
+    const payPayload: Record<string, unknown> = {
+      customer_id: parsed.data.customer_id,
+      amount: round2(parsed.data.amount),
+      mode: parsed.data.mode,
+      notes: parsed.data.notes,
+      payment_date: parsed.data.payment_date,
+      tx_time: parsed.data.tx_time,
+    };
+    if (sRes.hasColumn) payPayload.season_id = sRes.seasonId;
+    const { data, error } = await req.sb!.from('payments').insert(payPayload).select().single();
     if (error) {
       res.status(400).json({ error: error.message });
       return;
@@ -820,15 +1029,18 @@ app.put('/api/payments/:id', requireAuth, async (req: AuthedRequest, res) => {
     return;
   }
   try {
+    const sRes = await resolveSeasonIdForTx(req.sb!, parsed.data.season_id, parsed.data.payment_date);
+    const payUpd: Record<string, unknown> = {
+      amount: round2(parsed.data.amount),
+      mode: parsed.data.mode,
+      notes: parsed.data.notes,
+      payment_date: parsed.data.payment_date,
+      tx_time: parsed.data.tx_time,
+    };
+    if (sRes.hasColumn) payUpd.season_id = sRes.seasonId;
     const { data, error } = await req
       .sb!.from('payments')
-      .update({
-        amount: round2(parsed.data.amount),
-        mode: parsed.data.mode,
-        notes: parsed.data.notes,
-        payment_date: parsed.data.payment_date,
-        tx_time: parsed.data.tx_time,
-      })
+      .update(payUpd)
       .eq('id', req.params.id)
       .select()
       .single();
@@ -1044,11 +1256,13 @@ app.post('/api/invoices/preview', requireAuth, (req: AuthedRequest, res) => {
 
 app.get('/api/invoices', requireAuth, async (req: AuthedRequest, res) => {
   try {
+    const seasonParam = String(req.query.season || 'all');
     const sb = req.sb!;
-    const [invoices, customers] = await Promise.all([
+    const [rawInvoices, customers] = await Promise.all([
       fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
       fetchAllRows<Customer>(sb, 'customers', 'name', true),
     ]);
+    const invoices = filterBySeason(rawInvoices, seasonParam);
     const totalSales = round2(invoices.reduce((s, i) => s + Number(i.total || 0), 0));
     const totalPaid = round2(invoices.reduce((s, i) => s + Number(i.paid || 0), 0));
     const totalDue = round2(invoices.reduce((s, i) => s + Number(i.due || 0), 0));
@@ -1133,20 +1347,23 @@ app.post('/api/invoices', requireAuth, async (req: AuthedRequest, res) => {
     const totals = computeInvoiceTotals(normalizedLines, parsed.data.discount, parsed.data.paid);
     const invoiceNo = computeNextInvoiceNo(existingInvoices);
 
+    const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.invoice_date);
+    const invPayload: Record<string, unknown> = {
+      invoice_no: invoiceNo,
+      customer_id: parsed.data.customer_id || null,
+      subtotal: totals.subtotal,
+      discount: totals.discount,
+      total: totals.total,
+      paid: totals.paid,
+      due: totals.due,
+      notes: parsed.data.notes,
+      invoice_date: parsed.data.invoice_date,
+      tx_time: parsed.data.tx_time,
+    };
+    if (sRes.hasColumn) invPayload.season_id = sRes.seasonId;
     const { data: createdInv, error: invErr } = await sb
       .from('invoices')
-      .insert({
-        invoice_no: invoiceNo,
-        customer_id: parsed.data.customer_id || null,
-        subtotal: totals.subtotal,
-        discount: totals.discount,
-        total: totals.total,
-        paid: totals.paid,
-        due: totals.due,
-        notes: parsed.data.notes,
-        invoice_date: parsed.data.invoice_date,
-        tx_time: parsed.data.tx_time,
-      })
+      .insert(invPayload)
       .select()
       .single();
 
@@ -1464,12 +1681,15 @@ app.delete('/api/suppliers/:id', requireAuth, async (req: AuthedRequest, res) =>
 
 app.get('/api/purchases', requireAuth, async (req: AuthedRequest, res) => {
   try {
+    const seasonParam = String(req.query.season || 'all');
     const sb = req.sb!;
-    const [bills, suppliers, payments] = await Promise.all([
+    const [rawBills, suppliers, rawPayments] = await Promise.all([
       fetchAllRows<SupplierInvoice>(sb, 'supplier_invoices', 'bill_date', false),
       fetchAllRows<Supplier>(sb, 'suppliers', 'name', true),
       fetchAllRows<SupplierPayment>(sb, 'supplier_payments', 'payment_date', false),
     ]);
+    const bills = filterBySeason(rawBills, seasonParam);
+    const payments = filterBySeason(rawPayments, seasonParam);
     const countMap = new Map<string, number>();
     const itemsRes = await sb.from('supplier_invoice_items').select('supplier_invoice_id');
     if (!itemsRes.error && itemsRes.data) {
@@ -1698,7 +1918,8 @@ app.post('/api/purchases', requireAuth, async (req: AuthedRequest, res) => {
       parsed.data.paid
     );
 
-    const baseRow = {
+    const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.bill_date);
+    const baseRow: Record<string, unknown> = {
       supplier_id: parsed.data.supplier_id,
       bill_no: parsed.data.bill_no,
       bill_date: parsed.data.bill_date,
@@ -1709,6 +1930,7 @@ app.post('/api/purchases', requireAuth, async (req: AuthedRequest, res) => {
       paid: initialCalc.paid,
       notes: parsed.data.notes,
     };
+    if (sRes.hasColumn) baseRow.season_id = sRes.seasonId;
 
     let createRes = await sb
       .from('supplier_invoices')
@@ -1793,6 +2015,7 @@ app.put('/api/purchases/:id', requireAuth, async (req: AuthedRequest, res) => {
       return;
     }
 
+    const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.bill_date);
     if (mode === 'itemized') {
       const result = await persistItemizedPurchaseLines(
         sb,
@@ -1806,19 +2029,21 @@ app.put('/api/purchases/:id', requireAuth, async (req: AuthedRequest, res) => {
         res.status(result.status).json({ error: result.error });
         return;
       }
+      const itemizedUpd: Record<string, unknown> = {
+        bill_no: parsed.data.bill_no,
+        bill_date: parsed.data.bill_date,
+        tx_time: parsed.data.tx_time,
+        bill_mode: 'itemized',
+        subtotal: result.subtotal,
+        discount: result.discount,
+        total: result.total,
+        paid: result.paid,
+        notes: parsed.data.notes,
+      };
+      if (sRes.hasColumn) itemizedUpd.season_id = sRes.seasonId;
       const { data, error } = await sb
         .from('supplier_invoices')
-        .update({
-          bill_no: parsed.data.bill_no,
-          bill_date: parsed.data.bill_date,
-          tx_time: parsed.data.tx_time,
-          bill_mode: 'itemized',
-          subtotal: result.subtotal,
-          discount: result.discount,
-          total: result.total,
-          paid: result.paid,
-          notes: parsed.data.notes,
-        })
+        .update(itemizedUpd)
         .eq('id', billId)
         .select()
         .single();
@@ -1831,7 +2056,7 @@ app.put('/api/purchases/:id', requireAuth, async (req: AuthedRequest, res) => {
     }
 
     const calc = computePurchaseBillTotals(parsed.data.subtotal, parsed.data.discount, parsed.data.paid);
-    const updPayload = {
+    const updPayload: Record<string, unknown> = {
       bill_no: parsed.data.bill_no,
       bill_date: parsed.data.bill_date,
       tx_time: parsed.data.tx_time,
@@ -1841,6 +2066,7 @@ app.put('/api/purchases/:id', requireAuth, async (req: AuthedRequest, res) => {
       paid: calc.paid,
       notes: parsed.data.notes,
     };
+    if (sRes.hasColumn) updPayload.season_id = sRes.seasonId;
     let updRes = await sb
       .from('supplier_invoices')
       .update({ ...updPayload, bill_mode: 'amount' })
@@ -1891,7 +2117,17 @@ app.post('/api/supplier-payments', requireAuth, async (req: AuthedRequest, res) 
     return;
   }
   try {
-    const { data, error } = await req.sb!.from('supplier_payments').insert(parsed.data).select().single();
+    const sRes = await resolveSeasonIdForTx(req.sb!, parsed.data.season_id, parsed.data.payment_date);
+    const spPayload: Record<string, unknown> = {
+      supplier_id: parsed.data.supplier_id,
+      amount: round2(parsed.data.amount),
+      mode: parsed.data.mode,
+      notes: parsed.data.notes,
+      payment_date: parsed.data.payment_date,
+      tx_time: parsed.data.tx_time,
+    };
+    if (sRes.hasColumn) spPayload.season_id = sRes.seasonId;
+    const { data, error } = await req.sb!.from('supplier_payments').insert(spPayload).select().single();
     if (error) {
       res.status(400).json({ error: error.message });
       return;
@@ -1905,13 +2141,15 @@ app.post('/api/supplier-payments', requireAuth, async (req: AuthedRequest, res) 
 /* -------- Returns -------- */
 app.get('/api/returns', requireAuth, async (req: AuthedRequest, res) => {
   try {
+    const seasonParam = String(req.query.season || 'all');
     const sb = req.sb!;
-    const [returns, invoices, customers, invoiceItems] = await Promise.all([
+    const [rawReturns, invoices, customers, invoiceItems] = await Promise.all([
       fetchAllRows<ReturnRecord>(sb, 'returns', 'return_date', false),
       fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
       fetchAllRows<Customer>(sb, 'customers', 'name', true),
       fetchAllRows<InvoiceItem>(sb, 'invoice_items'),
     ]);
+    const returns = filterBySeason(rawReturns, seasonParam);
     const invMap = new Map(invoices.map((i) => [i.id, i]));
     const custMap = new Map(customers.map((c) => [c.id, c]));
     const returnableInvoices = invoices
@@ -1969,21 +2207,24 @@ app.post('/api/returns', requireAuth, async (req: AuthedRequest, res) => {
     }
 
     const baseQty = computeReturnBaseQty(prod, parsed.data.qty, parsed.data.unit);
+    const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.return_date);
+    const retPayload: Record<string, unknown> = {
+      invoice_id: invoice.id,
+      customer_id: invoice.customer_id,
+      product_id: parsed.data.product_id || null,
+      product_name: parsed.data.product_name,
+      unit: parsed.data.unit,
+      qty: parsed.data.qty,
+      base_qty: baseQty,
+      amount: round2(parsed.data.amount),
+      reason: parsed.data.reason,
+      return_date: parsed.data.return_date,
+      tx_time: parsed.data.tx_time,
+    };
+    if (sRes.hasColumn) retPayload.season_id = sRes.seasonId;
     const { data: ret, error } = await sb
       .from('returns')
-      .insert({
-        invoice_id: invoice.id,
-        customer_id: invoice.customer_id,
-        product_id: parsed.data.product_id || null,
-        product_name: parsed.data.product_name,
-        unit: parsed.data.unit,
-        qty: parsed.data.qty,
-        base_qty: baseQty,
-        amount: round2(parsed.data.amount),
-        reason: parsed.data.reason,
-        return_date: parsed.data.return_date,
-        tx_time: parsed.data.tx_time,
-      })
+      .insert(retPayload)
       .select()
       .single();
 
@@ -2001,7 +2242,7 @@ app.post('/api/returns', requireAuth, async (req: AuthedRequest, res) => {
 
     if (invoice.customer_id) {
       const amt = round2(parsed.data.amount);
-      await sb.from('invoices').insert({
+      const retInvPayload: Record<string, unknown> = {
         invoice_no: `RET-${Date.now().toString().slice(-6)}`,
         customer_id: invoice.customer_id,
         subtotal: -amt,
@@ -2012,7 +2253,9 @@ app.post('/api/returns', requireAuth, async (req: AuthedRequest, res) => {
         notes: `Return refund from ${invoice.invoice_no}`,
         invoice_date: parsed.data.return_date,
         tx_time: parsed.data.tx_time,
-      });
+      };
+      if (sRes.hasColumn) retInvPayload.season_id = sRes.seasonId;
+      await sb.from('invoices').insert(retInvPayload);
     }
 
     res.status(201).json(ret);
@@ -2074,10 +2317,14 @@ app.delete('/api/returns/:id', requireAuth, async (req: AuthedRequest, res) => {
 /* -------- Expenses -------- */
 app.get('/api/expenses', requireAuth, async (req: AuthedRequest, res) => {
   try {
+    const seasonParam = String(req.query.season || 'all');
     const today = todayStr();
     const from = String(req.query.from || `${today.slice(0, 7)}-01`);
     const to = String(req.query.to || today);
-    const all = await fetchAllRows<Expense>(req.sb!, 'expenses', 'expense_date', false);
+    const all = filterBySeason(
+      await fetchAllRows<Expense>(req.sb!, 'expenses', 'expense_date', false),
+      seasonParam
+    );
     res.json({ from, to, ...computeExpensesSummary(all, from, to) });
   } catch (err) {
     handleError(res, err);
@@ -2095,11 +2342,11 @@ app.post('/api/expenses', requireAuth, async (req: AuthedRequest, res) => {
     return;
   }
   try {
-    const { data, error } = await req
-      .sb!.from('expenses')
-      .insert({ ...parsed.data, amount: round2(parsed.data.amount) })
-      .select()
-      .single();
+    const sRes = await resolveSeasonIdForTx(req.sb!, parsed.data.season_id, parsed.data.expense_date);
+    const payload: Record<string, unknown> = { ...parsed.data, amount: round2(parsed.data.amount) };
+    if (sRes.hasColumn) payload.season_id = sRes.seasonId;
+    else delete payload.season_id;
+    const { data, error } = await req.sb!.from('expenses').insert(payload).select().single();
     if (error) {
       res.status(400).json({ error: error.message });
       return;
@@ -2117,12 +2364,11 @@ app.put('/api/expenses/:id', requireAuth, async (req: AuthedRequest, res) => {
     return;
   }
   try {
-    const { data, error } = await req
-      .sb!.from('expenses')
-      .update({ ...parsed.data, amount: round2(parsed.data.amount) })
-      .eq('id', req.params.id)
-      .select()
-      .single();
+    const sRes = await resolveSeasonIdForTx(req.sb!, parsed.data.season_id, parsed.data.expense_date);
+    const payload: Record<string, unknown> = { ...parsed.data, amount: round2(parsed.data.amount) };
+    if (sRes.hasColumn) payload.season_id = sRes.seasonId;
+    else delete payload.season_id;
+    const { data, error } = await req.sb!.from('expenses').update(payload).eq('id', req.params.id).select().single();
     if (error) {
       res.status(400).json({ error: error.message });
       return;
@@ -2149,13 +2395,14 @@ app.delete('/api/expenses/:id', requireAuth, async (req: AuthedRequest, res) => 
 /* -------- Computed Dashboards & Reports -------- */
 app.get('/api/seeds', requireAuth, async (req: AuthedRequest, res) => {
   try {
+    const seasonParam = String(req.query.season || 'all');
     const sb = req.sb!;
-    const [products, invoices, invoiceItems] = await Promise.all([
+    const [products, rawInvoices, invoiceItems] = await Promise.all([
       fetchAllRows<Product>(sb, 'products', 'name', true),
       fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
       fetchAllRows<InvoiceItem>(sb, 'invoice_items'),
     ]);
-    res.json(computeSeedsDashboard(products, invoices, invoiceItems));
+    res.json(computeSeedsDashboard(products, filterBySeason(rawInvoices, seasonParam), invoiceItems));
   } catch (err) {
     handleError(res, err);
   }
@@ -2163,12 +2410,18 @@ app.get('/api/seeds', requireAuth, async (req: AuthedRequest, res) => {
 
 app.get('/api/analytics', requireAuth, async (req: AuthedRequest, res) => {
   try {
+    const seasonParam = String(req.query.season || 'all');
     const sb = req.sb!;
-    const [invoices, supplierInvoices] = await Promise.all([
+    const [rawInvoices, rawSupplierInvoices] = await Promise.all([
       fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
       fetchAllRows<SupplierInvoice>(sb, 'supplier_invoices', 'bill_date', false),
     ]);
-    res.json(computeAnalyticsData(invoices, supplierInvoices));
+    res.json(
+      computeAnalyticsData(
+        filterBySeason(rawInvoices, seasonParam),
+        filterBySeason(rawSupplierInvoices, seasonParam)
+      )
+    );
   } catch (err) {
     handleError(res, err);
   }
@@ -2176,16 +2429,17 @@ app.get('/api/analytics', requireAuth, async (req: AuthedRequest, res) => {
 
 app.get('/api/pnl', requireAuth, async (req: AuthedRequest, res) => {
   try {
+    const seasonParam = String(req.query.season || 'all');
     const today = todayStr();
     const from = String(req.query.from || `${today.slice(0, 7)}-01`);
     const to = String(req.query.to || today);
     const sb = req.sb!;
-    const [invoices, invoiceItems, products] = await Promise.all([
+    const [rawInvoices, invoiceItems, products] = await Promise.all([
       fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
       fetchAllRows<InvoiceItem>(sb, 'invoice_items'),
       fetchAllRows<Product>(sb, 'products', 'name', true),
     ]);
-    res.json(computePnL(invoices, invoiceItems, products, from, to));
+    res.json(computePnL(filterBySeason(rawInvoices, seasonParam), invoiceItems, products, from, to));
   } catch (err) {
     handleError(res, err);
   }
@@ -2193,6 +2447,7 @@ app.get('/api/pnl', requireAuth, async (req: AuthedRequest, res) => {
 
 app.get('/api/margin', requireAuth, async (req: AuthedRequest, res) => {
   try {
+    const seasonParam = String(req.query.season || 'all');
     const from = String(req.query.from || '0000-01-01');
     const to = String(req.query.to || '9999-12-31');
     const sortBy = String(req.query.sortBy || 'date-desc') as
@@ -2203,13 +2458,23 @@ app.get('/api/margin', requireAuth, async (req: AuthedRequest, res) => {
       | 'profit-desc'
       | 'revenue-desc';
     const sb = req.sb!;
-    const [invoices, invoiceItems, products, customers] = await Promise.all([
+    const [rawInvoices, invoiceItems, products, customers] = await Promise.all([
       fetchAllRows<Invoice>(sb, 'invoices', 'invoice_date', false),
       fetchAllRows<InvoiceItem>(sb, 'invoice_items'),
       fetchAllRows<Product>(sb, 'products', 'name', true),
       fetchAllRows<Customer>(sb, 'customers', 'name', true),
     ]);
-    res.json(computeMarginReport({ invoices, invoiceItems, products, customers, from, to, sortBy }));
+    res.json(
+      computeMarginReport({
+        invoices: filterBySeason(rawInvoices, seasonParam),
+        invoiceItems,
+        products,
+        customers,
+        from,
+        to,
+        sortBy,
+      })
+    );
   } catch (err) {
     handleError(res, err);
   }
@@ -2217,6 +2482,7 @@ app.get('/api/margin', requireAuth, async (req: AuthedRequest, res) => {
 
 app.get('/api/shop-health', requireAuth, async (req: AuthedRequest, res) => {
   try {
+    const seasonParam = String(req.query.season || 'all');
     const preset = String(req.query.preset || 'all') as DateRangePreset;
     const customFrom = req.query.from ? String(req.query.from) : undefined;
     const customTo = req.query.to ? String(req.query.to) : undefined;
@@ -2225,12 +2491,12 @@ app.get('/api/shop-health', requireAuth, async (req: AuthedRequest, res) => {
     const [
       customers,
       products,
-      invoices,
-      returns,
+      rawInvoices,
+      rawReturns,
       suppliers,
-      supplierInvoices,
-      supplierPayments,
-      expenses,
+      rawSupplierInvoices,
+      rawSupplierPayments,
+      rawExpenses,
     ] = await Promise.all([
       fetchAllRows<Customer>(sb, 'customers'),
       fetchAllRows<Product>(sb, 'products'),
@@ -2243,7 +2509,16 @@ app.get('/api/shop-health', requireAuth, async (req: AuthedRequest, res) => {
     ]);
     res.json(
       computeShopHealth(
-        { customers, products, invoices, returns, suppliers, supplierInvoices, supplierPayments, expenses },
+        {
+          customers,
+          products,
+          invoices: filterBySeason(rawInvoices, seasonParam),
+          returns: filterBySeason(rawReturns, seasonParam),
+          suppliers,
+          supplierInvoices: filterBySeason(rawSupplierInvoices, seasonParam),
+          supplierPayments: filterBySeason(rawSupplierPayments, seasonParam),
+          expenses: filterBySeason(rawExpenses, seasonParam),
+        },
         preset,
         customFrom,
         customTo,
@@ -2257,18 +2532,31 @@ app.get('/api/shop-health', requireAuth, async (req: AuthedRequest, res) => {
 
 app.get('/api/reports', requireAuth, async (req: AuthedRequest, res) => {
   try {
+    const seasonParam = String(req.query.season || 'all');
     const today = todayStr();
     const from = String(req.query.from || `${today.slice(0, 7)}-01`);
     const to = String(req.query.to || today);
     const sb = req.sb!;
-    const [customers, invoices, payments, suppliers, supplierInvoices] = await Promise.all([
+    const [customers, rawInvoices, rawPayments, suppliers, rawSupplierInvoices] = await Promise.all([
       fetchAllRows<Customer>(sb, 'customers'),
       fetchAllRows<Invoice>(sb, 'invoices'),
       fetchAllRows<Payment>(sb, 'payments'),
       fetchAllRows<Supplier>(sb, 'suppliers'),
       fetchAllRows<SupplierInvoice>(sb, 'supplier_invoices'),
     ]);
-    res.json(computeRangeReport({ customers, invoices, payments, suppliers, supplierInvoices }, from, to));
+    res.json(
+      computeRangeReport(
+        {
+          customers,
+          invoices: filterBySeason(rawInvoices, seasonParam),
+          payments: filterBySeason(rawPayments, seasonParam),
+          suppliers,
+          supplierInvoices: filterBySeason(rawSupplierInvoices, seasonParam),
+        },
+        from,
+        to
+      )
+    );
   } catch (err) {
     handleError(res, err);
   }
@@ -2280,6 +2568,7 @@ app.get('/api/backup', requireAuth, async (req: AuthedRequest, res) => {
     const sb = req.sb!;
     const [
       settings,
+      seasonsRes,
       customers,
       products,
       invoices,
@@ -2292,6 +2581,7 @@ app.get('/api/backup', requireAuth, async (req: AuthedRequest, res) => {
       expenses,
     ] = await Promise.all([
       fetchSettings(sb),
+      fetchSeasonsSafe(sb),
       fetchAllRows(sb, 'customers'),
       fetchAllRows(sb, 'products'),
       fetchAllRows(sb, 'invoices'),
@@ -2304,9 +2594,10 @@ app.get('/api/backup', requireAuth, async (req: AuthedRequest, res) => {
       fetchAllRows(sb, 'expenses'),
     ]);
     res.json({
-      version: 2,
+      version: 3,
       exported_at: new Date().toISOString(),
       settings,
+      seasons: seasonsRes.seasons,
       customers,
       products,
       invoices,
@@ -2336,6 +2627,10 @@ const RESTORE_SETTINGS_COLUMNS = [
 
 const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }> = [
   {
+    table: 'seasons',
+    columns: ['id', 'name', 'status', 'started_at', 'ended_at', 'notes', 'created_at'],
+  },
+  {
     table: 'customers',
     columns: [
       'id', 'name', 'phone', 'address', 'farmer_id', 'joined_date', 'tx_time',
@@ -2353,7 +2648,7 @@ const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }
   {
     table: 'invoices',
     columns: [
-      'id', 'invoice_no', 'customer_id', 'subtotal', 'discount', 'total',
+      'id', 'invoice_no', 'customer_id', 'season_id', 'subtotal', 'discount', 'total',
       'paid', 'due', 'notes', 'invoice_date', 'tx_time', 'created_at',
     ],
   },
@@ -2368,7 +2663,7 @@ const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }
   {
     table: 'payments',
     columns: [
-      'id', 'customer_id', 'amount', 'mode', 'notes', 'payment_date', 'tx_time', 'created_at',
+      'id', 'customer_id', 'season_id', 'amount', 'mode', 'notes', 'payment_date', 'tx_time', 'created_at',
     ],
   },
   {
@@ -2381,7 +2676,7 @@ const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }
   {
     table: 'supplier_invoices',
     columns: [
-      'id', 'supplier_id', 'bill_no', 'bill_date', 'tx_time', 'bill_mode',
+      'id', 'supplier_id', 'season_id', 'bill_no', 'bill_date', 'tx_time', 'bill_mode',
       'subtotal', 'discount', 'total', 'paid', 'notes', 'created_at',
     ],
   },
@@ -2404,19 +2699,19 @@ const RESTORE_TABLE_COLUMNS: Array<{ table: string; columns: readonly string[] }
   {
     table: 'supplier_payments',
     columns: [
-      'id', 'supplier_id', 'amount', 'mode', 'notes', 'payment_date', 'tx_time', 'created_at',
+      'id', 'supplier_id', 'season_id', 'amount', 'mode', 'notes', 'payment_date', 'tx_time', 'created_at',
     ],
   },
   {
     table: 'returns',
     columns: [
-      'id', 'invoice_id', 'customer_id', 'product_id', 'product_name', 'unit',
+      'id', 'invoice_id', 'customer_id', 'season_id', 'product_id', 'product_name', 'unit',
       'qty', 'base_qty', 'amount', 'reason', 'return_date', 'tx_time', 'created_at',
     ],
   },
   {
     table: 'expenses',
-    columns: ['id', 'category', 'amount', 'notes', 'expense_date', 'tx_time', 'created_at'],
+    columns: ['id', 'season_id', 'category', 'amount', 'notes', 'expense_date', 'tx_time', 'created_at'],
   },
 ];
 

@@ -7,6 +7,16 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
+const optionalSeasonId = z.string().uuid().nullable().optional();
+
+export const seasonSchema = z.object({
+  name: z.string().trim().min(1, 'Season name is required').max(120),
+  status: z.enum(['active', 'ended']).optional().default('active'),
+  started_at: dateSchema,
+  ended_at: dateSchema.nullable().optional(),
+  notes: z.string().max(500).optional().default(''),
+});
+
 export const settingsSchema = z.object({
   shop_name: z.string().min(1).max(200),
   owner_name: z.string().max(200).default(''),
@@ -71,6 +81,7 @@ export const invoiceLineSchema = z.object({
 
 export const createInvoiceSchema = z.object({
   customer_id: z.string().uuid().nullable().optional(),
+  season_id: optionalSeasonId,
   invoice_date: dateSchema,
   tx_time: z.string().max(10).optional().default(''),
   discount: z.coerce.number().min(0).default(0),
@@ -81,6 +92,7 @@ export const createInvoiceSchema = z.object({
 
 export const oldDueSchema = z.object({
   customer_id: z.string().uuid(),
+  season_id: optionalSeasonId,
   amount: z.coerce.number().positive('Amount must be greater than 0'),
   invoice_date: dateSchema,
   tx_time: z.string().max(10).optional().default(''),
@@ -88,6 +100,7 @@ export const oldDueSchema = z.object({
 
 export const paymentSchema = z.object({
   customer_id: z.string().uuid(),
+  season_id: optionalSeasonId,
   amount: z.coerce.number().positive('Amount must be greater than 0'),
   mode: z.enum(['cash', 'upi', 'bank', 'cheque']).default('cash'),
   notes: z.string().max(500).optional().default(''),
@@ -122,6 +135,7 @@ export const purchaseBillItemSchema = z.object({
 
 export const supplierInvoiceSchema = z.object({
   supplier_id: z.string().uuid(),
+  season_id: optionalSeasonId,
   bill_no: z.string().max(100).optional().default(''),
   bill_date: dateSchema,
   tx_time: z.string().max(10).optional().default(''),
@@ -135,6 +149,7 @@ export const supplierInvoiceSchema = z.object({
 
 export const supplierPaymentSchema = z.object({
   supplier_id: z.string().uuid(),
+  season_id: optionalSeasonId,
   amount: z.coerce.number().positive('Amount must be greater than 0'),
   mode: z.enum(['cash', 'upi', 'bank', 'cheque']).default('cash'),
   notes: z.string().max(500).optional().default(''),
@@ -144,6 +159,7 @@ export const supplierPaymentSchema = z.object({
 
 export const returnSchema = z.object({
   invoice_id: z.string().uuid(),
+  season_id: optionalSeasonId,
   product_id: z.string().uuid().nullable().optional(),
   product_name: z.string().min(1).max(200),
   unit: z.string().max(30).optional().default(''),
@@ -155,6 +171,7 @@ export const returnSchema = z.object({
 });
 
 export const expenseSchema = z.object({
+  season_id: optionalSeasonId,
   category: z.string().trim().min(1, 'Category is required').max(120),
   amount: z.coerce.number().min(0, 'Amount cannot be negative'),
   notes: z.string().max(500).optional().default(''),

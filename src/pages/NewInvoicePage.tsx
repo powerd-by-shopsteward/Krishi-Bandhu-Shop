@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Printer, Save, Trash2 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
+import { SeasonOverrideSelect } from '../components/ui/SeasonControls.tsx';
 import { formatRupees, todayStr } from '../shared/formatters.ts';
 import type { Customer, Invoice, ProductWithComputed } from '../shared/types.ts';
 import {
@@ -44,6 +46,7 @@ interface PreviewTotals {
 
 export function NewInvoicePage() {
   const { toast } = useApp();
+  const { ensureSeasonOrPrompt, pushUndo } = useSeason();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [products, setProducts] = useState<ProductWithComputed[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,6 +56,7 @@ export function NewInvoicePage() {
   const [productPickerVal, setProductPickerVal] = useState('');
   const [date, setDate] = useState(todayStr());
   const [time, setTime] = useState('');
+  const [seasonOverride, setSeasonOverride] = useState<string | null | undefined>(undefined);
   const [notes, setNotes] = useState('');
   const [discount, setDiscount] = useState('0');
   const [paidNow, setPaidNow] = useState('0');
@@ -196,9 +200,12 @@ export function NewInvoicePage() {
       toast('Add at least one item to the invoice', 'error');
       return;
     }
+    const guard = await ensureSeasonOrPrompt('invoice', seasonOverride);
+    if (!guard.proceed) return;
+
     setSaving(true);
     try {
-      const res = await api.post<{ invoice: Invoice }>('/api/invoices', {
+      const payload: Record<string, unknown> = {
         customer_id: customerId || null,
         invoice_date: date,
         tx_time: time,
@@ -218,6 +225,19 @@ export function NewInvoicePage() {
           qty: Number(l.qty),
           price: Number(l.price),
         })),
+      };
+      if (guard.seasonId !== undefined) payload.season_id = guard.seasonId;
+      else if (seasonOverride !== undefined) payload.season_id = seasonOverride;
+
+      const res = await api.post<{ invoice: Invoice }>('/api/invoices', payload);
+      pushUndo({
+        label: `Invoice ${res.invoice.invoice_no}`,
+        undo: async () => {
+          await api.del(`/api/invoices/${res.invoice.id}`);
+          if (window.location.hash.startsWith(`#/invoice/${res.invoice.id}`)) {
+            window.location.hash = '#/invoices';
+          }
+        },
       });
       toast(`Invoice ${res.invoice.invoice_no} saved`, 'success');
       window.location.hash = autoPrint
@@ -264,6 +284,11 @@ export function NewInvoicePage() {
           />
         </div>
         <DateTimeFields date={date} time={time} onDateChange={setDate} onTimeChange={setTime} />
+        <SeasonOverrideSelect
+          value={seasonOverride}
+          onChange={setSeasonOverride}
+          className="lg:col-span-2"
+        />
       </Card>
 
       <Card className="flex flex-col gap-3">

@@ -3,6 +3,8 @@ import QRCode from 'qrcode';
 import { ArrowLeft, Bluetooth, Copy, FileDown, MessageCircle, Printer, Share2, Trash2, Usb, X } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
+import { seasonLabelForId } from '../shared/seasons.ts';
 import { downloadInvoice58mmPdf, printReport } from '../lib/reports.ts';
 import { buildEscPosInvoiceBytes, getConnectedBluetoothName, isBluetoothSupported, isSerialSupported, printViaBluetooth, printViaSerial } from '../lib/escpos.ts';
 import { buildEscPosInvoiceText, printThermal58mm, shareElementAsImage } from '../lib/printer.ts';
@@ -27,6 +29,7 @@ export function InvoiceViewPage({
   autoPrint?: boolean;
 }) {
   const { settings, toast, confirmAction } = useApp();
+  const { seasons, seasonsConfigured, assignRecordSeason, seasonVersion } = useSeason();
   const receiptRef = useRef<HTMLDivElement>(null);
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [items, setItems] = useState<InvoiceItem[]>([]);
@@ -66,7 +69,7 @@ export function InvoiceViewPage({
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, seasonVersion]);
 
   const handlePrint58mm = useCallback(() => {
     if (!invoice) return;
@@ -226,7 +229,12 @@ export function InvoiceViewPage({
       <div className="no-print">
         <PageHeader
           title={`Invoice ${invoice.invoice_no}`}
-          subtitle={txDateTime(invoice as unknown as Record<string, unknown>, 'invoice_date')}
+          subtitle={[
+            txDateTime(invoice as unknown as Record<string, unknown>, 'invoice_date'),
+            seasonsConfigured ? seasonLabelForId(invoice.season_id || 'untagged', seasons) : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
           actions={
             <>
               <Button
@@ -291,6 +299,28 @@ export function InvoiceViewPage({
             </>
           }
         />
+        {seasonsConfigured && seasons.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+            <span className="font-medium">Season:</span>
+            <select
+              value={invoice.season_id ?? '__NONE__'}
+              onChange={(e) => {
+                const val = e.target.value === '__NONE__' ? null : e.target.value;
+                void assignRecordSeason('invoices', invoice.id, val, invoice.season_id ?? null).then(() =>
+                  void load()
+                );
+              }}
+              className="h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs text-slate-800 dark:text-slate-100"
+            >
+              {seasons.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} {s.status === 'active' ? '(Active)' : ''}
+                </option>
+              ))}
+              <option value="__NONE__">Off-Season / Untagged</option>
+            </select>
+          </div>
+        )}
       </div>
 
       {/* 58mm thermal receipt container */}

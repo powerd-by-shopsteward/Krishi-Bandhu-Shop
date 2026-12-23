@@ -2,9 +2,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Edit3, PackagePlus, Plus, Trash2, Wallet } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { BASE_UNITS, PACK_UNITS, PRODUCT_CATEGORIES } from '../shared/constants.ts';
 import { fmtDate, formatNum, formatRupees, todayStr } from '../shared/formatters.ts';
+import { SEASON_ALL, computeSupplierSeasonTotals, filterBySeason } from '../shared/seasons.ts';
+import { SeasonOverrideSelect } from '../components/ui/SeasonControls.tsx';
 import type {
   PaymentMode,
   ProductWithComputed,
@@ -89,6 +92,7 @@ function makeDraftLine(products: ProductWithComputed[]): DraftBillLine {
 
 export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
   const { settings, toast, confirmAction } = useApp();
+  const { selectedSeason, selectedSeasonLabel, seasonsConfigured, seasonVersion, ensureSeasonOrPrompt, pushUndo } = useSeason();
   const [supplier, setSupplier] = useState<Supplier | null>(null);
   const [totals, setTotals] = useState<SupplierTotals | null>(null);
   const [bills, setBills] = useState<SupplierInvoice[]>([]);
@@ -111,6 +115,7 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
   const [bPaid, setBPaid] = useState('0');
   const [bNotes, setBNotes] = useState('');
   const [bLines, setBLines] = useState<DraftBillLine[]>([]);
+  const [bSeasonOverride, setBSeasonOverride] = useState<string | null | undefined>(undefined);
 
   // Payment form
   const [pAmt, setPAmt] = useState('');
@@ -118,6 +123,7 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
   const [pDate, setPDate] = useState(todayStr());
   const [pTime, setPTime] = useState('');
   const [pNotes, setPNotes] = useState('');
+  const [pSeasonOverride, setPSeasonOverride] = useState<string | null | undefined>(undefined);
   const [saving, setSaving] = useState(false);
 
   const allSingleUnits = useMemo(() => [...new Set([...BASE_UNITS, ...PACK_UNITS])], []);
@@ -156,7 +162,7 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
   useEffect(() => {
     void load();
     void loadProducts();
-  }, [load, loadProducts]);
+  }, [load, loadProducts, seasonVersion]);
 
   function openNewBill() {
     setEditingBill(null);
@@ -168,6 +174,7 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
     setBDisc('0');
     setBPaid('0');
     setBNotes('');
+    setBSeasonOverride(undefined);
     setBLines([makeDraftLine(products)]);
     setBillModalOpen(true);
     void loadProducts();
@@ -184,6 +191,7 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
     setBDisc(String(b.discount));
     setBPaid(String(b.paid));
     setBNotes(b.notes || '');
+    setBSeasonOverride(b.season_id ?? undefined);
     if (hasItems && b.items) {
       setBLines(
         b.items.map((it) => ({
@@ -268,6 +276,14 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
 
   async function saveBill(e: React.FormEvent) {
     e.preventDefault();
+    const guard = await ensureSeasonOrPrompt('purchase bill', bSeasonOverride);
+    if (!guard.proceed) return;
+    const seasonExtra =
+      guard.seasonId !== undefined
+        ? { season_id: guard.seasonId }
+        : bSeasonOverride !== undefined
+          ? { season_id: bSeasonOverride }
+          : {};
     setSaving(true);
     try {
       const payload =
@@ -283,6 +299,7 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
               paid: Number(bPaid) || 0,
               notes: bNotes.trim(),
               items: [],
+              ...seasonExtra,
             }
           : {
               supplier_id: supplierId,
@@ -294,6 +311,7 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
               discount: Number(bDisc) || 0,
               paid: Number(bPaid) || 0,
               notes: bNotes.trim(),
+              ...seasonExtra,
               items: bLines.map((l) => {
                 if (l.isNew) {
                   const np = l.new_product;
@@ -356,7 +374,13 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
           'success'
         );
       } else {
-        await api.post('/api/purchases', payload);
+        const created = await api.post<SupplierInvoice>('/api/purchases', payload);
+        pushUndo({
+          label: `Purchase bill "${created.bill_no}"`,
+          undo: async () => {
+            await api.del(`/api/purchases/${created.id}`);
+          },
+        });
         toast(
           bMode === 'itemized'
             ? 'Purchase bill saved & stock added to inventory'
@@ -394,20 +418,27 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
 
   async function savePayment(e: React.FormEvent) {
     e.preventDefault();
+    const guard = await ensureSeasonOrPrompt('supplier payment', pSeasonOverride);
+    if (!guard.proceed) return;
     setSaving(true);
     try {
-      await api.post('/api/supplier-payments', {
+      const payload: Record<string, unknown> = {
         supplier_id: supplierId,
         amount: Number(pAmt),
         mode: pMode,
         notes: pNotes.trim(),
         payment_date: pDate,
         tx_time: pTime,
-      });
+      };
+      if (guard.seasonId !== undefined) payload.season_id = guard.seasonId;
+      else if (pSeasonOverride !== undefined) payload.season_id = pSeasonOverride;
+
+      await api.post('/api/supplier-payments', payload);
       toast('Payment recorded', 'success');
       setPayModalOpen(false);
       setPAmt('');
       setPNotes('');
+      setPSeasonOverride(undefined);
       void load();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Payment failed', 'error');
@@ -457,10 +488,17 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
     );
   }
 
+  const showSeasonSplit = seasonsConfigured && selectedSeason !== SEASON_ALL;
+  const seasonTotals = showSeasonSplit
+    ? computeSupplierSeasonTotals(bills, payments, selectedSeason)
+    : null;
+  const displayedBills = showSeasonSplit ? filterBySeason(bills, selectedSeason) : bills;
+  const displayedPayments = showSeasonSplit ? filterBySeason(payments, selectedSeason) : payments;
+
   const kpis: [string, string | number][] = [
     ['Total Purchase', formatRupees(totals.total_purchase)],
     ['Total Paid', formatRupees(totals.total_paid)],
-    ['Total Due', formatRupees(totals.total_due)],
+    ['Overall Due', formatRupees(totals.total_due)],
     ['Opening Balance', formatRupees(totals.opening)],
   ];
   const tables = [
@@ -527,30 +565,42 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
         <KpiCard
           label="Total Purchase"
           value={formatRupees(totals.total_purchase)}
+          sub={showSeasonSplit && seasonTotals ? `${selectedSeasonLabel}: ${formatRupees(seasonTotals.purchased)}` : 'all time'}
           darkValueClass="dark:text-amber-400"
         />
         <KpiCard
           label="Total Paid"
           value={formatRupees(totals.total_paid)}
+          sub={showSeasonSplit && seasonTotals ? `${selectedSeasonLabel}: ${formatRupees(seasonTotals.paid)}` : 'all time'}
           darkValueClass="dark:text-emerald-400"
         />
         <KpiCard
-          label="Balance Due"
+          label="Overall Due"
           value={formatRupees(totals.total_due)}
+          sub="Carried forward · real khata"
           darkValueClass="dark:text-red-400"
         />
-        <KpiCard
-          label="Opening Balance"
-          value={formatRupees(totals.opening)}
-        />
+        {showSeasonSplit && seasonTotals ? (
+          <KpiCard
+            label={`${selectedSeasonLabel} Net`}
+            value={formatRupees(seasonTotals.due)}
+            sub="Season bills minus payments"
+            darkValueClass="dark:text-sky-400"
+          />
+        ) : (
+          <KpiCard
+            label="Opening Balance"
+            value={formatRupees(totals.opening)}
+          />
+        )}
       </div>
 
       <Card className="p-0 overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 font-display font-semibold text-sm">
-          Purchase Bills ({bills.length})
+          Purchase Bills {showSeasonSplit ? `· ${selectedSeasonLabel} ` : ''}({displayedBills.length})
         </div>
-        {bills.length === 0 ? (
-          <EmptyState title="No purchase bills yet" />
+        {displayedBills.length === 0 ? (
+          <EmptyState title={showSeasonSplit ? 'No purchase bills in this season' : 'No purchase bills yet'} />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -565,7 +615,7 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {bills.map((b) => (
+                {displayedBills.map((b) => (
                   <tr key={b.id}>
                     <td className="px-4 py-2.5">
                       <div className="font-mono text-xs sm:text-sm font-medium">{b.bill_no}</div>
@@ -615,10 +665,10 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
 
       <Card className="p-0 overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 font-display font-semibold text-sm">
-          Extra Payments ({payments.length})
+          Extra Payments {showSeasonSplit ? `· ${selectedSeasonLabel} ` : ''}({displayedPayments.length})
         </div>
-        {payments.length === 0 ? (
-          <EmptyState title="No extra supplier payments recorded" />
+        {displayedPayments.length === 0 ? (
+          <EmptyState title={showSeasonSplit ? 'No extra payments in this season' : 'No extra supplier payments recorded'} />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -631,7 +681,7 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {payments.map((p) => (
+                {displayedPayments.map((p) => (
                   <tr key={p.id}>
                     <td className="px-4 py-2.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                       {fmtDate(p.payment_date)}
@@ -1133,6 +1183,10 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
             </div>
           )}
 
+          <SeasonOverrideSelect
+            value={bSeasonOverride}
+            onChange={setBSeasonOverride}
+          />
           <div>
             <Label>Notes</Label>
             <Input value={bNotes} onChange={(e) => setBNotes(e.target.value)} />
@@ -1172,6 +1226,10 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
             </Select>
           </div>
           <DateTimeFields date={pDate} time={pTime} onDateChange={setPDate} onTimeChange={setPTime} />
+          <SeasonOverrideSelect
+            value={pSeasonOverride}
+            onChange={setPSeasonOverride}
+          />
           <div>
             <Label>Notes</Label>
             <Input value={pNotes} onChange={(e) => setPNotes(e.target.value)} />
