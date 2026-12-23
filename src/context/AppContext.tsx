@@ -1,0 +1,229 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { api } from '../lib/api.ts';
+import { DEFAULT_SETTINGS } from '../shared/constants.ts';
+import type { AuthStatusResponse, LangCode, ShopSettings, ThemeMode } from '../shared/types.ts';
+
+export type ToastKind = 'info' | 'success' | 'error';
+
+export interface ToastMessage {
+  id: string;
+  text: string;
+  kind: ToastKind;
+}
+
+export interface ConfirmOptions {
+  title?: string;
+  message: string;
+  confirmLabel?: string;
+  destructive?: boolean;
+}
+
+interface AppContextValue {
+  configured: boolean;
+  authenticated: boolean;
+  authLoading: boolean;
+  user: { id: string; email: string } | null;
+  settings: ShopSettings;
+  lang: LangCode;
+  theme: ThemeMode;
+  calcOpen: boolean;
+  toasts: ToastMessage[];
+  confirmState: (ConfirmOptions & { resolve: (ok: boolean) => void }) | null;
+  setLang: (lang: LangCode) => void;
+  toggleTheme: () => void;
+  setCalcOpen: (open: boolean) => void;
+  refreshSettings: () => Promise<void>;
+  refreshAuth: () => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
+  toast: (text: string, kind?: ToastKind) => void;
+  dismissToast: (id: string) => void;
+  confirmAction: (opts: ConfirmOptions) => Promise<boolean>;
+  resolveConfirm: (ok: boolean) => void;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+function applyFavicon(logo: string) {
+  let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if (!link) {
+    link = document.createElement('link');
+    link.rel = 'icon';
+    document.head.appendChild(link);
+  }
+  link.href =
+    logo ||
+    "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌾</text></svg>";
+}
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [configured, setConfigured] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [user, setUser] = useState<{ id: string; email: string } | null>(null);
+  const [settings, setSettings] = useState<ShopSettings>(DEFAULT_SETTINGS);
+  const [lang, setLangState] = useState<LangCode>(() => {
+    try {
+      return (localStorage.getItem('kb_lang') as LangCode) === 'bn' ? 'bn' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const [theme, setThemeState] = useState<ThemeMode>(() => {
+    try {
+      return localStorage.getItem('kb_theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  const [calcOpen, setCalcOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [confirmState, setConfirmState] = useState<
+    (ConfirmOptions & { resolve: (ok: boolean) => void }) | null
+  >(null);
+
+  useEffect(() => {
+    if (theme === 'dark') document.documentElement.classList.add('dark');
+    else document.documentElement.classList.remove('dark');
+    try {
+      localStorage.setItem('kb_theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  const setLang = useCallback((next: LangCode) => {
+    setLangState(next);
+    try {
+      localStorage.setItem('kb_lang', next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const toast = useCallback(
+    (text: string, kind: ToastKind = 'info') => {
+      const id = Math.random().toString(36).slice(2, 10);
+      setToasts((prev) => [...prev, { id, text, kind }]);
+      setTimeout(() => dismissToast(id), 3600);
+    },
+    [dismissToast]
+  );
+
+  const confirmAction = useCallback((opts: ConfirmOptions) => {
+    return new Promise<boolean>((resolve) => {
+      setConfirmState({ ...opts, resolve });
+    });
+  }, []);
+
+  const resolveConfirm = useCallback(
+    (ok: boolean) => {
+      if (confirmState) {
+        confirmState.resolve(ok);
+        setConfirmState(null);
+      }
+    },
+    [confirmState]
+  );
+
+  const refreshSettings = useCallback(async () => {
+    try {
+      const data = await api.get<ShopSettings>('/api/settings');
+      setSettings(data);
+      applyFavicon(data.logo || '');
+    } catch {
+      // keep defaults
+    }
+  }, []);
+
+  const refreshAuth = useCallback(async () => {
+    setAuthLoading(true);
+    try {
+      const status = await api.get<AuthStatusResponse>('/api/auth/status');
+      setConfigured(status.configured);
+      setAuthenticated(status.authenticated);
+      setUser(status.user);
+      if (status.authenticated) {
+        await refreshSettings();
+      }
+    } catch {
+      setAuthenticated(false);
+      setUser(null);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [refreshSettings]);
+
+  useEffect(() => {
+    void refreshAuth();
+  }, [refreshAuth]);
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const res = await api.post<{ user: { id: string; email: string } }>('/api/auth/login', {
+        email,
+        password,
+      });
+      setConfigured(true);
+      setAuthenticated(true);
+      setUser(res.user);
+      await refreshSettings();
+    },
+    [refreshSettings]
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await api.post('/api/auth/logout');
+    } catch {
+      // ignore
+    }
+    setAuthenticated(false);
+    setUser(null);
+    window.location.hash = '#/';
+  }, []);
+
+  return (
+    <AppContext.Provider
+      value={{
+        configured,
+        authenticated,
+        authLoading,
+        user,
+        settings,
+        lang,
+        theme,
+        calcOpen,
+        toasts,
+        confirmState,
+        setLang,
+        toggleTheme,
+        setCalcOpen,
+        refreshSettings,
+        refreshAuth,
+        login,
+        logout,
+        toast,
+        dismissToast,
+        confirmAction,
+        resolveConfirm,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+}
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

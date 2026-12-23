@@ -1,0 +1,6 @@
+{
+  "name": "Krishi Bandhu — Shop Manager",
+  "description": "Agricultural supply shop manager for inventory, dual-unit billing, customers, suppliers, returns, expenses, analytics, and profit tracking backed by Supabase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
