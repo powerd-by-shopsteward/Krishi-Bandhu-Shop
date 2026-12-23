@@ -1,3 +1,5 @@
+import { DirectApiError, directRequest, shouldUseDirectSupabase } from './directSupabaseApi.ts';
+
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -33,13 +35,33 @@ export function peekApiCache<T>(path: string): T | null {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method || 'GET').toUpperCase();
+
+  if (shouldUseDirectSupabase()) {
+    try {
+      const parsedBody =
+        typeof init.body === 'string' && init.body.length > 0 ? JSON.parse(init.body) : undefined;
+      const data = await directRequest<T>(method, path, parsedBody);
+      if (method === 'GET') {
+        getCache.set(path, { data, ts: Date.now() });
+      } else {
+        invalidateApiCache();
+      }
+      return data;
+    } catch (err) {
+      if (err instanceof DirectApiError) {
+        throw new ApiError(err.message, err.status, err.code);
+      }
+      throw err;
+    }
+  }
+
   const headers = new Headers(init.headers);
   if (!headers.has('Content-Type') && init.body && typeof init.body === 'string') {
     headers.set('Content-Type', 'application/json');
   }
   headers.set('X-Requested-With', 'fetch');
 
-  const method = (init.method || 'GET').toUpperCase();
   const res = await fetch(path, {
     ...init,
     headers,

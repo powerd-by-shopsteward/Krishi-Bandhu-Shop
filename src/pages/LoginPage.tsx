@@ -80,12 +80,21 @@ export function LoginPage() {
 
           {!configured && (
             <div className="mb-5 p-3.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
-              <p className="font-semibold mb-1">Supabase placeholders active</p>
+              <p className="font-semibold mb-1">Supabase is not configured yet</p>
               <p className="text-amber-800 dark:text-amber-300">
-                Add your <code className="font-mono">SUPABASE_URL</code> and{' '}
-                <code className="font-mono">SUPABASE_ANON_KEY</code> environment variables, run
-                the SQL schema in Supabase, and add your owner email + password under Supabase Auth
-                → Users.
+                Add your{' '}
+                <code className="font-mono">
+                  {import.meta.env.VITE_STATIC_BUILD === 'true' ? 'VITE_SUPABASE_URL' : 'SUPABASE_URL'}
+                </code>{' '}
+                and{' '}
+                <code className="font-mono">
+                  {import.meta.env.VITE_STATIC_BUILD === 'true'
+                    ? 'VITE_SUPABASE_ANON_KEY'
+                    : 'SUPABASE_ANON_KEY'}
+                </code>{' '}
+                {import.meta.env.VITE_STATIC_BUILD === 'true'
+                  ? 'in GitHub → Settings → Secrets and variables → Actions, then re-run the Pages workflow.'
+                  : 'environment variables, run the SQL schema in Supabase, and add your owner email + password under Supabase Auth → Users.'}
               </p>
               <button
                 type="button"

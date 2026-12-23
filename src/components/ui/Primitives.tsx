@@ -213,7 +213,7 @@ export function PageHeader({
           className="hidden md:inline-flex !w-8 !h-8 !p-0"
         >
           <img
-            src="/assets/aistudio/calculator_84dc6266.png"
+            src="./assets/aistudio/calculator_84dc6266.png"
             alt=""
             draggable={false}
             className="w-4 h-4 object-contain shrink-0"

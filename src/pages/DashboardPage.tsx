@@ -337,7 +337,7 @@ export function DashboardPage() {
           <div className="py-10 flex flex-col items-center justify-center text-center gap-2">
             <span className="w-11 h-11 rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 flex items-center justify-center">
               <img
-                src="/assets/aistudio/check-circle_045d94fd.png"
+                src="./assets/aistudio/check-circle_045d94fd.png"
                 alt=""
                 draggable={false}
                 className="w-7 h-7 object-contain"
