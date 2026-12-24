@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Copy,
   Edit3,
+  Hash,
   Play,
   RefreshCw,
   RotateCcw,
@@ -273,7 +274,7 @@ export function SeasonOverrideSelect({
 }
 
 export function SeasonManagerModal() {
-  const { toast } = useApp();
+  const { toast, confirmAction } = useApp();
   const {
     seasons,
     seasonsConfigured,
@@ -647,6 +648,45 @@ export function SeasonManagerModal() {
                       }}
                     >
                       {selectedSeason === s.id ? 'Viewing' : 'View'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      title="Renumber all regular invoices in this season (KB-YY-A/B-0001...)"
+                      onClick={async () => {
+                        const ok = await confirmAction({
+                          title: `Renumber "${s.name}" invoices?`,
+                          message:
+                            'All regular invoices (excluding OLD- and RET-) in this season will be renumbered in date order starting from 0001 (e.g. KB-27-B-0001, KB-27-B-0002...).',
+                          confirmLabel: 'Renumber Now',
+                        });
+                        if (!ok) return;
+                        setBusy(true);
+                        try {
+                          const res = await api.post<{ updated: number; prefix: string; count: number }>(
+                            `/api/seasons/${s.id}/renumber`
+                          );
+                          toast(
+                            res.updated > 0
+                              ? `Renumbered ${res.updated} invoice(s) to ${res.prefix}0001…`
+                              : res.count > 0
+                                ? `All ${res.count} invoice(s) already use ${res.prefix} numbering`
+                                : 'No regular invoices found in this season',
+                            'success'
+                          );
+                          await refreshSeasons();
+                        } catch (err) {
+                          toast(
+                            err instanceof Error ? err.message : 'Could not renumber invoices',
+                            'error'
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Hash className="w-3.5 h-3.5" />
                     </Button>
                     <Button
                       size="sm"

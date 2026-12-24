@@ -1,13 +1,23 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, MessageCircle, Share2, Printer } from 'lucide-react';
+import QRCode from 'qrcode';
+import { ArrowLeft, Bluetooth, FileDown, MessageCircle, Share2, Printer, Usb, X } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport, shareCustomerStatementPdf } from '../lib/reports.ts';
+import {
+  buildEscPosStatementBytes,
+  getConnectedBluetoothName,
+  isBluetoothSupported,
+  isSerialSupported,
+  printViaBluetooth,
+  printViaSerial,
+} from '../lib/escpos.ts';
 import { buildEscPosStatementText } from '../lib/printer.ts';
 import {
   buildDueReminderMessage,
   buildShareUrl,
+  buildUpiLink,
   buildWhatsAppLink,
   enteredOnLabel,
   fmtDate,
@@ -47,6 +57,8 @@ export function CustomerProfilePage({ id }: { id: string }) {
   const [payOpen, setPayOpen] = useState(false);
   const [editingPay, setEditingPay] = useState<Payment | null>(null);
   const [oldDueOpen, setOldDueOpen] = useState(false);
+  const [btPrinting, setBtPrinting] = useState(false);
+  const [showBtHelp, setShowBtHelp] = useState(false);
 
   const [payAmount, setPayAmount] = useState('');
   const [payMode, setPayMode] = useState<PaymentMode>('cash');
@@ -223,15 +235,75 @@ export function CustomerProfilePage({ id }: { id: string }) {
     }
   }
 
-  async function handleShareStatementPdf() {
+  async function handleShareStatementPdf(downloadOnly = false) {
     try {
-      toast('Generating PDF...', 'info');
-      const result = await shareCustomerStatementPdf(settings, customer!, statement);
-      toast(result === 'shared' ? 'Statement shared' : 'PDF downloaded', 'success');
+      toast('Generating A4 PDF...', 'info');
+      const result = await shareCustomerStatementPdf(settings, customer!, statement, {
+        invoices,
+        payments,
+        downloadOnly,
+      });
+      toast(result === 'shared' ? 'Statement shared' : 'A4 Statement PDF downloaded', 'success');
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
         toast(err instanceof Error ? err.message : 'Failed to generate PDF', 'error');
       }
+    }
+  }
+
+  async function buildStatementBytes(): Promise<Uint8Array> {
+    let qrDataUrl = '';
+    if (Number(customer!.due) > 0 && settings.upi) {
+      try {
+        qrDataUrl = await QRCode.toDataURL(
+          buildUpiLink(settings, Number(customer!.due), `Statement ${customer!.name}`),
+          { width: 200, margin: 1 }
+        );
+      } catch {
+        qrDataUrl = '';
+      }
+    }
+    return buildEscPosStatementBytes(settings, customer!, invoices, payments, statement, qrDataUrl);
+  }
+
+  async function handlePrintBluetoothStatement() {
+    if (!customer || btPrinting) return;
+    if (!isBluetoothSupported()) {
+      setShowBtHelp(true);
+      return;
+    }
+    setBtPrinting(true);
+    try {
+      const bytes = await buildStatementBytes();
+      const name = await printViaBluetooth(bytes);
+      toast(`Statement printed to ${name}`, 'success');
+      setShowBtHelp(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Bluetooth print failed';
+      if (!/cancel|abort|chosen/i.test(msg)) {
+        toast(msg, 'error');
+        setShowBtHelp(true);
+      }
+    } finally {
+      setBtPrinting(false);
+    }
+  }
+
+  async function handlePrintSerialStatement() {
+    if (!customer || btPrinting) return;
+    setBtPrinting(true);
+    try {
+      const bytes = await buildStatementBytes();
+      await printViaSerial(bytes);
+      toast('Statement sent to thermal printer', 'success');
+      setShowBtHelp(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'COM/USB print failed';
+      if (!/cancel|abort|no port selected/i.test(msg)) {
+        toast(msg, 'error');
+      }
+    } finally {
+      setBtPrinting(false);
     }
   }
 
@@ -303,11 +375,29 @@ export function CustomerProfilePage({ id }: { id: string }) {
               onPrint={() => printReport(settings, `Customer Statement - ${customer.name}`, kpis, tables)}
               onPdf={() => downloadPdfReport(settings, `Customer Statement - ${customer.name}`, kpis, tables)}
             />
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={btPrinting}
+              onClick={() => void handlePrintBluetoothStatement()}
+              title={
+                getConnectedBluetoothName()
+                  ? `Connected: ${getConnectedBluetoothName()}`
+                  : 'Print full statement to 58mm Bluetooth thermal printer'
+              }
+            >
+              <Bluetooth className="w-3.5 h-3.5" />
+              {btPrinting ? 'Printing...' : 'BT Print'}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => void handleShareStatementPdf(true)}>
+              <FileDown className="w-3.5 h-3.5" />
+              A4 PDF
+            </Button>
             <Button size="sm" variant="secondary" onClick={handleCopyThermalStatement}>
               <Printer className="w-3.5 h-3.5" />
               58mm Text
             </Button>
-            <Button size="sm" variant="primary" onClick={() => void handleShareStatementPdf()}>
+            <Button size="sm" variant="secondary" onClick={() => void handleShareStatementPdf(false)}>
               <Share2 className="w-3.5 h-3.5" />
               Share PDF
             </Button>
@@ -640,6 +730,71 @@ export function CustomerProfilePage({ id }: { id: string }) {
           </div>
         </form>
       </Modal>
+
+      {showBtHelp && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label="58mm Bluetooth printer options"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-5 text-slate-900 dark:text-slate-100">
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <div>
+                <h2 className="text-base font-semibold">Print Statement (58mm)</h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                  {isBluetoothSupported()
+                    ? 'Choose how your thermal printer is connected.'
+                    : 'Your browser has direct Bluetooth turned off (common in Brave). Use Google Chrome or Microsoft Edge for one-click Bluetooth printing.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBtHelp(false)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex flex-col gap-2">
+              {isBluetoothSupported() && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={btPrinting}
+                  onClick={() => void handlePrintBluetoothStatement()}
+                >
+                  <Bluetooth className="w-3.5 h-3.5" />
+                  Connect Bluetooth (BLE)
+                </Button>
+              )}
+              {isSerialSupported() && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={btPrinting}
+                  onClick={() => void handlePrintSerialStatement()}
+                >
+                  <Usb className="w-3.5 h-3.5" />
+                  Print via Classic BT / USB COM
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setShowBtHelp(false);
+                  void handleShareStatementPdf(true);
+                }}
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                Download A4 Statement PDF
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

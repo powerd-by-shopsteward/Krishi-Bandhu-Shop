@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronRight, X, Printer, FileDown, Plus, LayoutGrid, List } from 'lucide-react';
+import { ChevronRight, X, Printer, FileDown, LayoutGrid, List } from 'lucide-react';
 import { todayStr } from '../../shared/formatters.ts';
 import { useApp } from '../../context/AppContext.tsx';
-import { GlobalSearchBar } from './GlobalSearch.tsx';
-import { HeaderSeasonSwitcher, HeaderUndoButton } from './SeasonControls.tsx';
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'gold';
 type ButtonSize = 'sm' | 'md';
@@ -191,58 +189,23 @@ export function PageHeader({
   subtitle?: string;
   actions?: React.ReactNode;
 }) {
-  const { calcOpen, setCalcOpen } = useApp();
-  const isNewInvoicePage =
-    typeof window !== 'undefined' && window.location.hash.startsWith('#/invoice/new');
-
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-      <div className="min-w-0">
-        <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+    <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div className="min-w-0 flex-1">
+        <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-tight">
           {title}
         </h1>
         {subtitle && (
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+            {subtitle}
+          </p>
         )}
       </div>
-      <div className="flex items-center gap-2 flex-wrap shrink-0">
-        <HeaderSeasonSwitcher />
-        <HeaderUndoButton />
-        <GlobalSearchBar />
-        <Button
-          variant={calcOpen ? 'primary' : 'secondary'}
-          size="sm"
-          onClick={() => setCalcOpen((prev) => !prev)}
-          title="Calculator (Alt+C)"
-          aria-label="Calculator (Alt+C)"
-          className="hidden md:inline-flex !w-8 !h-8 !p-0"
-        >
-          <img
-            src="./assets/aistudio/calculator_84dc6266.png"
-            alt=""
-            draggable={false}
-            className="w-4 h-4 object-contain shrink-0"
-          />
-        </Button>
-        {actions}
-        {!isNewInvoicePage && (
-          <Button
-            size="sm"
-            variant="primary"
-            title="New Invoice (Ctrl+I)"
-            onClick={() => {
-              window.location.hash = '#/invoice/new';
-            }}
-            className="hidden md:inline-flex !bg-orange-600 hover:!bg-orange-700 !text-white dark:!bg-orange-500 dark:hover:!bg-orange-400 shadow-sm focus-visible:!outline-orange-600"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Invoice</span>
-            <span className="hidden lg:inline text-[10px] font-normal opacity-80 ml-0.5">
-              Ctrl+I
-            </span>
-          </Button>
-        )}
-      </div>
+      {actions && (
+        <div className="flex items-center gap-2 flex-wrap lg:justify-end">
+          {actions}
+        </div>
+      )}
     </div>
   );
 }

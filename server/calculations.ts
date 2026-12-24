@@ -22,6 +22,9 @@ import type {
   SalesTrendPoint,
   SalesTrendRange,
   SalesTrendSeries,
+  Season,
+  SeasonSalesTrends,
+  SeasonTrendRange,
   SeedsDashboardResponse,
   SeedsProductRow,
   ShopHealthMetrics,
@@ -58,7 +61,7 @@ function toLocalIsoDate(d: Date): string {
 }
 
 function finalizeTrendSeries(
-  range: SalesTrendRange,
+  range: SalesTrendRange | SeasonTrendRange,
   subtitle: string,
   avgLabel: string,
   points: SalesTrendPoint[]
@@ -103,7 +106,7 @@ export function computeSalesTrends(
     const endStr = toLocalIsoDate(end);
     weekBuckets.push({
       key: `${startStr}_${endStr}`,
-      label: `${MONTH_NAMES[start.getMonth()]} ${start.getDate()}`,
+      label: `${MONTH_NAMES[start.getMonth()]} ${start.getDate()} '${String(start.getFullYear()).slice(2)}`,
       subLabel: `${MONTH_NAMES[start.getMonth()]} ${start.getDate()} – ${MONTH_NAMES[end.getMonth()]} ${end.getDate()}, ${end.getFullYear()}`,
       start: startStr,
       end: endStr,
@@ -198,7 +201,192 @@ export function computeSalesTrends(
     qBuckets
   );
 
-  return { '8w': series8w, '12m': series12m, '3y': series3y };
+  // 4) Yearly (every year from earliest invoice up to current year, minimum 3 years)
+  let minYear = nowDate.getFullYear() - 2;
+  let maxYear = nowDate.getFullYear();
+  for (const inv of dated) {
+    const yr = parseInt(inv.date.slice(0, 4), 10);
+    if (yr && yr > 1990 && yr < 2200) {
+      if (yr < minYear) minYear = yr;
+      if (yr > maxYear) maxYear = yr;
+    }
+  }
+  const yearBuckets: SalesTrendPoint[] = [];
+  const yearIdx = new Map<string, SalesTrendPoint>();
+  for (let y = minYear; y <= maxYear; y++) {
+    const key = String(y);
+    const point: SalesTrendPoint = {
+      key,
+      label: key,
+      subLabel: `Full Year ${y}`,
+      value: 0,
+      count: 0,
+    };
+    yearBuckets.push(point);
+    yearIdx.set(key, point);
+  }
+  for (const inv of dated) {
+    const point = yearIdx.get(inv.date.slice(0, 4));
+    if (point) {
+      point.value = round2(point.value + inv.total);
+      point.count += 1;
+    }
+  }
+  const seriesYearly = finalizeTrendSeries(
+    'yearly',
+    `Annual revenue overview · ${minYear}–${maxYear}`,
+    'Avg / year',
+    yearBuckets
+  );
+
+  return { '8w': series8w, '12m': series12m, '3y': series3y, yearly: seriesYearly };
+}
+
+function parseIsoDay(raw?: string | null): string | null {
+  if (!raw) return null;
+  const m = String(raw).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : null;
+}
+
+function toDateObj(iso: string): Date {
+  const [y, m, d] = iso.split('-').map((n) => parseInt(n, 10));
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+function fmtShortDay(iso: string, includeYear = false): string {
+  const d = toDateObj(iso);
+  return includeYear
+    ? `${d.getDate()} ${MONTH_NAMES[d.getMonth()]} '${String(d.getFullYear()).slice(2)}`
+    : `${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`;
+}
+
+function fmtFullDay(iso: string): string {
+  const d = toDateObj(iso);
+  return `${d.getDate()} ${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+export function computeSeasonSalesTrends(
+  invoices: Invoice[],
+  season: Season,
+  today = todayStr()
+): SeasonSalesTrends {
+  const dated = invoices
+    .map((inv) => ({
+      date: txDate(inv as unknown as Record<string, unknown>, 'invoice_date'),
+      total: Number(inv.total || 0),
+    }))
+    .filter((x) => Boolean(x.date))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const earliestInv = dated[0]?.date || null;
+  const latestInv = dated[dated.length - 1]?.date || null;
+
+  const startDate = parseIsoDay(season.started_at) || earliestInv || today;
+  const seasonEnd = parseIsoDay(season.ended_at);
+  let endDate: string;
+  if (season.status === 'ended' && seasonEnd) {
+    endDate = seasonEnd >= startDate ? seasonEnd : startDate;
+  } else {
+    endDate = startDate;
+    if (today > endDate) endDate = today;
+    if (latestInv && latestInv > endDate) endDate = latestInv;
+  }
+
+  const startObj = toDateObj(startDate);
+  const endObj = toDateObj(endDate);
+  const totalDays = Math.max(
+    1,
+    Math.round((endObj.getTime() - startObj.getTime()) / 86_400_000) + 1
+  );
+  // Guard against extreme accidental spans
+  const clampedDays = Math.min(totalDays, 730);
+  const effectiveEndObj = new Date(
+    startObj.getFullYear(),
+    startObj.getMonth(),
+    startObj.getDate() + clampedDays - 1
+  );
+  const effectiveEndDate = toLocalIsoDate(effectiveEndObj);
+  const spansYears = startDate.slice(0, 4) !== effectiveEndDate.slice(0, 4);
+
+  const rangeText =
+    startDate === effectiveEndDate
+      ? `${season.name} · ${fmtFullDay(startDate)} (Day 1)`
+      : `${season.name} · ${fmtFullDay(startDate)} – ${fmtFullDay(effectiveEndDate)}`;
+
+  // 1) Daily series
+  const dayBuckets: SalesTrendPoint[] = [];
+  const dayIdx = new Map<string, SalesTrendPoint>();
+  for (let i = 0; i < clampedDays; i++) {
+    const d = new Date(startObj.getFullYear(), startObj.getMonth(), startObj.getDate() + i);
+    const key = toLocalIsoDate(d);
+    const point: SalesTrendPoint = {
+      key,
+      label: fmtShortDay(key, spansYears),
+      subLabel: fmtFullDay(key),
+      value: 0,
+      count: 0,
+    };
+    dayBuckets.push(point);
+    dayIdx.set(key, point);
+  }
+  for (const inv of dated) {
+    const p = dayIdx.get(inv.date);
+    if (p) {
+      p.value = round2(p.value + inv.total);
+      p.count += 1;
+    }
+  }
+  const daysSeries = finalizeTrendSeries(
+    'days',
+    clampedDays === 1 ? rangeText : `${rangeText} · ${clampedDays} days`,
+    'Avg / day',
+    dayBuckets
+  );
+
+  // 2) Weekly series (7-day season weeks anchored on startDate)
+  const weekBuckets: (SalesTrendPoint & { start: string; end: string })[] = [];
+  const weekCount = Math.max(1, Math.ceil(clampedDays / 7));
+  for (let w = 0; w < weekCount; w++) {
+    const ws = new Date(startObj.getFullYear(), startObj.getMonth(), startObj.getDate() + w * 7);
+    const rawWe = new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() + 6);
+    const we = rawWe.getTime() > effectiveEndObj.getTime() ? effectiveEndObj : rawWe;
+    const wsStr = toLocalIsoDate(ws);
+    const weStr = toLocalIsoDate(we);
+    weekBuckets.push({
+      key: `${wsStr}_${weStr}`,
+      label: `W${w + 1} · ${fmtShortDay(wsStr, spansYears)}`,
+      subLabel: `Week ${w + 1} · ${fmtFullDay(wsStr)}${wsStr === weStr ? '' : ` – ${fmtFullDay(weStr)}`}`,
+      start: wsStr,
+      end: weStr,
+      value: 0,
+      count: 0,
+    });
+  }
+  for (const inv of dated) {
+    const bucket = weekBuckets.find((b) => inv.date >= b.start && inv.date <= b.end);
+    if (bucket) {
+      bucket.value = round2(bucket.value + inv.total);
+      bucket.count += 1;
+    }
+  }
+  const weeksSeries = finalizeTrendSeries(
+    'weeks',
+    `${rangeText} · ${weekCount} ${weekCount === 1 ? 'week' : 'weeks'}`,
+    'Avg / week',
+    weekBuckets.map(({ start: _s, end: _e, ...rest }) => rest)
+  );
+
+  return {
+    seasonId: season.id,
+    seasonName: season.name,
+    status: season.status,
+    startDate,
+    endDate: effectiveEndDate,
+    dayCount: clampedDays,
+    defaultView: clampedDays <= 45 ? 'days' : 'weeks',
+    days: daysSeries,
+    weeks: weeksSeries,
+  };
 }
 
 export function round2(val: number): number {
@@ -447,12 +635,61 @@ export function getOverdue30(
 
 /* ==================== INVOICES & RETURNS ==================== */
 
-export function computeNextInvoiceNo(invoices: Pick<Invoice, 'invoice_no'>[]): string {
+export function getSeasonInvoicePrefix(
+  season: { name?: string | null; started_at?: string | null } | null | undefined,
+  invoiceDate?: string | null
+): string {
+  const name = String(season?.name || '').trim();
+  const yearInName = name.match(/\b(20\d{2})\b/);
+  const fullYear = yearInName
+    ? yearInName[1]
+    : /^\d{4}/.test(String(season?.started_at || ''))
+      ? String(season!.started_at).slice(0, 4)
+      : /^\d{4}/.test(String(invoiceDate || ''))
+        ? String(invoiceDate).slice(0, 4)
+        : String(new Date().getFullYear());
+  const yy = fullYear.slice(-2);
+
+  let code = 'S';
+  if (/amon|aman/i.test(name)) {
+    code = 'A';
+  } else if (/boro/i.test(name)) {
+    code = 'B';
+  } else {
+    const firstLetter = name.match(/[a-z]/i);
+    code = firstLetter ? firstLetter[0].toUpperCase() : 'S';
+  }
+
+  return `KB-${yy}-${code}-`;
+}
+
+export function computeNextInvoiceNo(
+  invoices: Pick<Invoice, 'invoice_no' | 'season_id'>[],
+  season?: { id?: string; name?: string | null; started_at?: string | null } | null,
+  invoiceDate?: string | null
+): string {
+  if (season) {
+    const prefix = getSeasonInvoicePrefix(season, invoiceDate);
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`^${escaped}(\\d+)$`, 'i');
+    let max = 0;
+    for (const inv of invoices) {
+      const no = String(inv.invoice_no || '').trim();
+      if (no.startsWith('OLD-') || no.startsWith('RET-')) continue;
+      const match = no.match(re);
+      if (match) {
+        const n = parseInt(match[1], 10);
+        if (n > max) max = n;
+      }
+    }
+    return `${prefix}${String(max + 1).padStart(4, '0')}`;
+  }
+
   let max = 0;
   for (const inv of invoices) {
     const no = String(inv.invoice_no || '');
     if (no.startsWith('OLD-') || no.startsWith('RET-')) continue;
-    const match = no.match(/KB-(\d+)/i) || no.match(/(\d+)/);
+    const match = no.match(/KB-(\d+)$/i) || no.match(/^(\d+)$/);
     if (match) {
       const n = parseInt(match[1], 10);
       if (n > max) max = n;
@@ -700,6 +937,7 @@ export function computeDashboardSummary(data: {
   suppliers: Supplier[];
   supplierInvoices: SupplierInvoice[];
   supplierPayments: SupplierPayment[];
+  season?: Season | null;
   today?: string;
 }): DashboardSummary {
   const today = data.today || todayStr();
@@ -728,6 +966,9 @@ export function computeDashboardSummary(data: {
   const outOfStockCount = enrichedProducts.filter((p) => p.status === 'OUT').length;
 
   const trends = computeSalesTrends(data.invoices, today);
+  const seasonTrends = data.season
+    ? computeSeasonSalesTrends(data.invoices, data.season, today)
+    : null;
   const monthlyLabels = trends['12m'].labels;
   const monthlyValues = trends['12m'].values;
 
@@ -750,6 +991,7 @@ export function computeDashboardSummary(data: {
     monthlyLabels,
     monthlyValues,
     trends,
+    seasonTrends,
     todayInvoices,
     customersDueList,
     suppliersDueList,

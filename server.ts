@@ -8,6 +8,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   createAnonClient,
   createAuthedClient,
+  fetchAllByEq,
   fetchAllRows,
   isSupabaseConfigured,
 } from './server/supabase.ts';
@@ -59,9 +60,11 @@ import {
   fetchSeasonsSafe,
   reassignSingleRecordSeason,
   recalcSeasonsByDateRange,
+  renumberSeasonInvoices,
   resolveSeasonIdForTx,
   SEASON_TX_TABLES,
   type SeasonTxTable,
+  updateInvoiceNumber,
 } from './server/seasonsDb.ts';
 import { filterBySeason } from './src/shared/seasons.ts';
 import { DEFAULT_SETTINGS } from './src/shared/constants.ts';
@@ -761,6 +764,15 @@ app.put('/api/seasons/:id', requireAuth, async (req: AuthedRequest, res) => {
   }
 });
 
+app.post('/api/seasons/:id/renumber', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const result = await renumberSeasonInvoices(req.sb!, String(req.params.id));
+    res.json(result);
+  } catch (err) {
+    handleError(res, err);
+  }
+});
+
 app.delete('/api/seasons/:id', requireAuth, async (req: AuthedRequest, res) => {
   try {
     const id = String(req.params.id);
@@ -786,7 +798,8 @@ app.get('/api/dashboard', requireAuth, async (req: AuthedRequest, res) => {
   try {
     const seasonParam = String(req.query.season || 'all');
     const sb = req.sb!;
-    const [customers, products, rawInvoices, suppliers, rawSupplierInvoices, rawSupplierPayments] =
+    const isSpecificSeason = seasonParam !== 'all' && seasonParam !== 'unassigned';
+    const [customers, products, rawInvoices, suppliers, rawSupplierInvoices, rawSupplierPayments, seasonRes] =
       await Promise.all([
         fetchAllRows<Customer>(sb, 'customers', 'created_at', false),
         fetchAllRows<Product>(sb, 'products', 'name', true),
@@ -794,7 +807,11 @@ app.get('/api/dashboard', requireAuth, async (req: AuthedRequest, res) => {
         fetchAllRows<Supplier>(sb, 'suppliers', 'name', true),
         fetchAllRows<SupplierInvoice>(sb, 'supplier_invoices', 'bill_date', false),
         fetchAllRows<SupplierPayment>(sb, 'supplier_payments', 'payment_date', false),
+        isSpecificSeason ? fetchSeasonsSafe(sb) : Promise.resolve({ seasons: [], configured: false }),
       ]);
+    const selectedSeasonObj = isSpecificSeason
+      ? seasonRes.seasons.find((s) => s.id === seasonParam) || null
+      : null;
     const summary = computeDashboardSummary({
       customers,
       products,
@@ -802,6 +819,7 @@ app.get('/api/dashboard', requireAuth, async (req: AuthedRequest, res) => {
       suppliers,
       supplierInvoices: filterBySeason(rawSupplierInvoices, seasonParam),
       supplierPayments: filterBySeason(rawSupplierPayments, seasonParam),
+      season: selectedSeasonObj,
     });
     const allTimeSup = computeDashboardSummary({
       customers,
@@ -844,12 +862,10 @@ app.get('/api/customers/:id', requireAuth, async (req: AuthedRequest, res) => {
       res.status(404).json({ error: 'Customer not found' });
       return;
     }
-    const [invRes, payRes] = await Promise.all([
-      sb.from('invoices').select('*').eq('customer_id', id).order('invoice_date', { ascending: false }),
-      sb.from('payments').select('*').eq('customer_id', id).order('payment_date', { ascending: false }),
+    const [invoices, payments] = await Promise.all([
+      fetchAllByEq<Invoice>(sb, 'invoices', 'customer_id', id, 'invoice_date', false),
+      fetchAllByEq<Payment>(sb, 'payments', 'customer_id', id, 'payment_date', false),
     ]);
-    const invoices = (invRes.data || []) as Invoice[];
-    const payments = (payRes.data || []) as Payment[];
     const statement = computeCustomerStatement(invoices, payments);
     res.json({ customer, invoices, payments, statement });
   } catch (err) {
@@ -1349,9 +1365,8 @@ app.post('/api/invoices', requireAuth, async (req: AuthedRequest, res) => {
     }
 
     const totals = computeInvoiceTotals(normalizedLines, parsed.data.discount, parsed.data.paid);
-    const invoiceNo = computeNextInvoiceNo(existingInvoices);
-
     const sRes = await resolveSeasonIdForTx(sb, parsed.data.season_id, parsed.data.invoice_date);
+    const invoiceNo = computeNextInvoiceNo(existingInvoices, sRes.season, parsed.data.invoice_date);
     const invPayload: Record<string, unknown> = {
       invoice_no: invoiceNo,
       customer_id: parsed.data.customer_id || null,
@@ -1483,6 +1498,19 @@ app.post('/api/invoices', requireAuth, async (req: AuthedRequest, res) => {
   }
 });
 
+app.put('/api/invoices/:id/number', requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const result = await updateInvoiceNumber(
+      req.sb!,
+      String(req.params.id),
+      String(req.body?.invoice_no || '')
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Could not update invoice number' });
+  }
+});
+
 app.delete('/api/invoices/:id', requireAuth, async (req: AuthedRequest, res) => {
   try {
     const sb = req.sb!;
@@ -1587,12 +1615,10 @@ app.get('/api/suppliers/:id', requireAuth, async (req: AuthedRequest, res) => {
       res.status(404).json({ error: 'Supplier not found' });
       return;
     }
-    const [billRes, payRes] = await Promise.all([
-      sb.from('supplier_invoices').select('*').eq('supplier_id', id).order('bill_date', { ascending: false }),
-      sb.from('supplier_payments').select('*').eq('supplier_id', id).order('payment_date', { ascending: false }),
+    const [rawBills, payments] = await Promise.all([
+      fetchAllByEq<SupplierInvoice>(sb, 'supplier_invoices', 'supplier_id', id, 'bill_date', false),
+      fetchAllByEq<SupplierPayment>(sb, 'supplier_payments', 'supplier_id', id, 'payment_date', false),
     ]);
-    const rawBills = (billRes.data || []) as SupplierInvoice[];
-    const payments = (payRes.data || []) as SupplierPayment[];
 
     // Attach itemized lines when supplier_invoice_items table exists
     const itemsByBill = new Map<string, SupplierInvoiceItem[]>();

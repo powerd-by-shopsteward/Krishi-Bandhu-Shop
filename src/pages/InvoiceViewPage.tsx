@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { ArrowLeft, Bluetooth, Copy, FileDown, MessageCircle, Printer, Share2, Trash2, Usb, X } from 'lucide-react';
+import { ArrowLeft, Bluetooth, Check, Copy, Edit3, FileDown, MessageCircle, Printer, Share2, Trash2, Usb, X } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { useSeason } from '../context/SeasonContext.tsx';
@@ -20,7 +20,7 @@ import {
   txDateTime,
 } from '../shared/formatters.ts';
 import type { Customer, Invoice, InvoiceItem } from '../shared/types.ts';
-import { Button, Card, EmptyState, LoadingState, PageHeader } from '../components/ui/Primitives.tsx';
+import { Button, Card, EmptyState, LoadingState } from '../components/ui/Primitives.tsx';
 
 export function InvoiceViewPage({
   invoiceId,
@@ -30,7 +30,7 @@ export function InvoiceViewPage({
   autoPrint?: boolean;
 }) {
   const { settings, toast, confirmAction } = useApp();
-  const { seasons, seasonsConfigured, assignRecordSeason, seasonVersion } = useSeason();
+  const { seasons, seasonsConfigured, assignRecordSeason, seasonVersion, pushUndo } = useSeason();
   const receiptRef = useRef<HTMLDivElement>(null);
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [items, setItems] = useState<InvoiceItem[]>([]);
@@ -39,6 +39,9 @@ export function InvoiceViewPage({
   const [loading, setLoading] = useState(true);
   const [btPrinting, setBtPrinting] = useState(false);
   const [showBtHelp, setShowBtHelp] = useState(false);
+  const [editingNo, setEditingNo] = useState(false);
+  const [draftNo, setDraftNo] = useState('');
+  const [savingNo, setSavingNo] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -173,6 +176,40 @@ export function InvoiceViewPage({
     printReport(settings, `Invoice ${invoice.invoice_no}`, kpis, tables);
   }
 
+  async function handleSaveInvoiceNo(e: React.FormEvent) {
+    e.preventDefault();
+    if (!invoice || savingNo) return;
+    const trimmed = draftNo.trim();
+    if (!trimmed) {
+      toast('Invoice number cannot be empty', 'error');
+      return;
+    }
+    if (trimmed === invoice.invoice_no) {
+      setEditingNo(false);
+      return;
+    }
+    setSavingNo(true);
+    try {
+      const res = await api.put<{ invoice: Invoice; previousNo: string }>(
+        `/api/invoices/${invoice.id}/number`,
+        { invoice_no: trimmed }
+      );
+      setInvoice(res.invoice);
+      setEditingNo(false);
+      pushUndo({
+        label: `Rename invoice ${res.previousNo} → ${res.invoice.invoice_no}`,
+        undo: async () => {
+          await api.put(`/api/invoices/${invoice.id}/number`, { invoice_no: res.previousNo });
+        },
+      });
+      toast(`Invoice number updated to ${res.invoice.invoice_no}`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not update invoice number', 'error');
+    } finally {
+      setSavingNo(false);
+    }
+  }
+
   async function handleDelete() {
     if (!invoice) return;
     const ok = await confirmAction({
@@ -227,101 +264,147 @@ export function InvoiceViewPage({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="no-print">
-        <PageHeader
-          title={`Invoice ${invoice.invoice_no}`}
-          subtitle={[
-            txDateTime(invoice as unknown as Record<string, unknown>, 'invoice_date'),
-            seasonsConfigured ? seasonLabelForId(invoice.season_id || 'untagged', seasons) : '',
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-          actions={
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  window.location.hash = '#/invoices';
-                }}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => void handlePrintBluetooth()}
-                disabled={btPrinting}
-                title={getConnectedBluetoothName() ? `Connected: ${getConnectedBluetoothName()}` : 'Print directly to 58mm Bluetooth thermal printer'}
-              >
-                <Bluetooth className="w-3.5 h-3.5" />
-                {btPrinting ? 'Printing...' : 'BT Print'}
-              </Button>
-              <Button variant="secondary" size="sm" onClick={handlePrint58mm}>
-                <Printer className="w-3.5 h-3.5" />
-                58mm Print
-              </Button>
-              <Button variant="secondary" size="sm" onClick={handlePrintA4}>
-                <Printer className="w-3.5 h-3.5" />
-                A4 Print
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void downloadInvoice58mmPdf(settings, invoice, items, customer)}
-              >
-                <FileDown className="w-3.5 h-3.5" />
-                58mm PDF
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => void handleSharePng()}>
-                <Share2 className="w-3.5 h-3.5" />
-                Share PNG
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => void handleCopyText()}>
-                <Copy className="w-3.5 h-3.5" />
-                Copy Text
-              </Button>
-              {waLink && (
-                <a
-                  href={waLink}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg min-h-[32px] bg-emerald-700 hover:bg-emerald-800 text-white"
+      <div className="no-print flex flex-col gap-3">
+        <a
+          href="#/invoices"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 w-fit"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back to invoices
+        </a>
+
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0">
+            {editingNo ? (
+              <form onSubmit={(e) => void handleSaveInvoiceNo(e)} className="flex items-center gap-2 flex-wrap">
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={40}
+                  value={draftNo}
+                  onChange={(e) => setDraftNo(e.target.value)}
+                  className="h-9 w-52 px-3 rounded-lg border border-emerald-500 bg-white dark:bg-slate-900 font-mono text-sm font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/25"
+                  placeholder="e.g. KB-27-B-0001"
+                />
+                <Button type="submit" size="sm" variant="primary" disabled={savingNo}>
+                  <Check className="w-3.5 h-3.5" />
+                  Save
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setEditingNo(false)}
                 >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  WhatsApp
-                </a>
-              )}
-              <Button variant="danger" size="sm" onClick={() => void handleDelete()}>
-                <Trash2 className="w-3.5 h-3.5" />
-                Delete
-              </Button>
-            </>
-          }
-        />
-        {seasonsConfigured && seasons.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-            <span className="font-medium">Season:</span>
-            <select
-              value={invoice.season_id ?? '__NONE__'}
-              onChange={(e) => {
-                const val = e.target.value === '__NONE__' ? null : e.target.value;
-                void assignRecordSeason('invoices', invoice.id, val, invoice.season_id ?? null).then(() =>
-                  void load()
-                );
-              }}
-              className="h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs text-slate-800 dark:text-slate-100"
-            >
-              {seasons.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} {s.status === 'active' ? '(Active)' : ''}
-                </option>
-              ))}
-              <option value="__NONE__">Off-Season / Untagged</option>
-            </select>
+                  Cancel
+                </Button>
+              </form>
+            ) : (
+              <div className="flex items-center gap-2">
+                <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-tight whitespace-nowrap">
+                  Invoice {invoice.invoice_no}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftNo(invoice.invoice_no);
+                    setEditingNo(true);
+                  }}
+                  title="Edit invoice number"
+                  aria-label="Edit invoice number"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:text-emerald-400 dark:hover:bg-emerald-950/50 cursor-pointer transition-colors"
+                >
+                  <Edit3 className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+              {[
+                txDateTime(invoice as unknown as Record<string, unknown>, 'invoice_date'),
+                seasonsConfigured ? seasonLabelForId(invoice.season_id || 'untagged', seasons) : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
           </div>
-        )}
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {seasonsConfigured && seasons.length > 0 && (
+              <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                <span className="font-medium">Season:</span>
+                <select
+                  value={invoice.season_id ?? '__NONE__'}
+                  onChange={(e) => {
+                    const val = e.target.value === '__NONE__' ? null : e.target.value;
+                    void assignRecordSeason('invoices', invoice.id, val, invoice.season_id ?? null).then(() =>
+                      void load()
+                    );
+                  }}
+                  className="h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs text-slate-800 dark:text-slate-100"
+                >
+                  {seasons.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} {s.status === 'active' ? '(Active)' : ''}
+                    </option>
+                  ))}
+                  <option value="__NONE__">Off-Season / Untagged</option>
+                </select>
+              </div>
+            )}
+            <Button variant="danger" size="sm" onClick={() => void handleDelete()}>
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete
+            </Button>
+          </div>
+        </div>
+
+        <Card className="!p-3 flex flex-wrap items-center gap-2">
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => void handlePrintBluetooth()}
+            disabled={btPrinting}
+            title={getConnectedBluetoothName() ? `Connected: ${getConnectedBluetoothName()}` : 'Print directly to 58mm Bluetooth thermal printer'}
+          >
+            <Bluetooth className="w-3.5 h-3.5" />
+            {btPrinting ? 'Printing...' : 'BT Print'}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={handlePrint58mm}>
+            <Printer className="w-3.5 h-3.5" />
+            58mm Print
+          </Button>
+          <Button variant="secondary" size="sm" onClick={handlePrintA4}>
+            <Printer className="w-3.5 h-3.5" />
+            A4 Print
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void downloadInvoice58mmPdf(settings, invoice, items, customer)}
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            58mm PDF
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => void handleSharePng()}>
+            <Share2 className="w-3.5 h-3.5" />
+            Share PNG
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => void handleCopyText()}>
+            <Copy className="w-3.5 h-3.5" />
+            Copy Text
+          </Button>
+          {waLink && (
+            <a
+              href={waLink}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg min-h-[32px] bg-emerald-700 hover:bg-emerald-800 text-white"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              WhatsApp
+            </a>
+          )}
+        </Card>
       </div>
 
       {/* 58mm thermal receipt container */}
@@ -434,12 +517,20 @@ export function InvoiceViewPage({
             </div>
           )}
 
-          {qrUrl && (
+          {qrUrl && Number(invoice.due) > 0 && (
             <div className="mt-4 pt-3 border-t border-dashed border-slate-300 text-center">
               <div className="font-bold text-xs mb-1">Scan to Pay via UPI</div>
               <img src={qrUrl} alt="UPI QR code" className="w-36 h-36 mx-auto my-1" />
               <div className="text-[11px] text-slate-600">{settings.upi}</div>
               <div className="font-bold mt-0.5">{formatRupees(invoice.due)}</div>
+            </div>
+          )}
+
+          {Number(invoice.due) <= 0 && Number(invoice.total) > 0 && (
+            <div className="mt-4 pt-3 border-t border-dashed border-slate-300 flex justify-center">
+              <div className="inline-block border-2 border-emerald-700 text-emerald-800 px-4 py-1 rounded-sm font-black text-sm tracking-[0.2em] uppercase -rotate-2">
+                FULL PAID
+              </div>
             </div>
           )}
 

@@ -275,7 +275,8 @@ export interface OverdueInvoice extends Invoice {
   customerPhone: string;
 }
 
-export type SalesTrendRange = '8w' | '12m' | '3y';
+export type SalesTrendRange = '8w' | '12m' | '3y' | 'yearly';
+export type SeasonTrendRange = 'days' | 'weeks';
 
 export interface SalesTrendPoint {
   key: string;
@@ -286,7 +287,7 @@ export interface SalesTrendPoint {
 }
 
 export interface SalesTrendSeries {
-  range: SalesTrendRange;
+  range: SalesTrendRange | SeasonTrendRange;
   subtitle: string;
   avgLabel: string;
   labels: string[];
@@ -297,6 +298,18 @@ export interface SalesTrendSeries {
   peakLabel: string;
   peakValue: number;
   points: SalesTrendPoint[];
+}
+
+export interface SeasonSalesTrends {
+  seasonId: string;
+  seasonName: string;
+  status: 'active' | 'ended';
+  startDate: string;
+  endDate: string;
+  dayCount: number;
+  defaultView: SeasonTrendRange;
+  days: SalesTrendSeries;
+  weeks: SalesTrendSeries;
 }
 
 export interface DashboardSummary {
@@ -318,6 +331,7 @@ export interface DashboardSummary {
   monthlyLabels: string[];
   monthlyValues: number[];
   trends: Record<SalesTrendRange, SalesTrendSeries>;
+  seasonTrends?: SeasonSalesTrends | null;
   todayInvoices: Invoice[];
   customersDueList: Customer[];
   suppliersDueList: SupplierWithTotals[];

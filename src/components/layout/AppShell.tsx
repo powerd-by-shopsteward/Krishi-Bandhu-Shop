@@ -24,8 +24,8 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { translate } from '../../shared/constants.ts';
-import { MobileGlobalSearchButton } from '../ui/GlobalSearch.tsx';
-import { HeaderUndoButton, MobileSeasonButton } from '../ui/SeasonControls.tsx';
+import { GlobalSearchBar, MobileGlobalSearchButton } from '../ui/GlobalSearch.tsx';
+import { HeaderSeasonSwitcher, HeaderUndoButton, MobileSeasonButton } from '../ui/SeasonControls.tsx';
 
 interface NavItem {
   href: string;
@@ -122,6 +122,7 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const { settings, lang, calcOpen, setCalcOpen, logout, confirmAction } = useApp();
+  const isNewInvoicePage = (currentHash || '').startsWith('#/invoice/new');
 
   async function handleLogout() {
     const first = await confirmAction({
@@ -157,60 +158,83 @@ export function AppShell({
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[#eff5ec] dark:bg-[#0a0a0a] text-slate-900 dark:text-neutral-100">
-      {/* Desktop Deep-Green Collapsible Sidebar */}
+      {/* Desktop Emerald-Gradient Collapsible Sidebar */}
       <aside
-        className={`hidden md:flex md:flex-col md:shrink-0 md:sticky md:top-0 md:h-screen sidebar-scroll bg-emerald-900 dark:bg-[#111512] text-emerald-50 border-r border-emerald-800/80 dark:border-neutral-800/90 transition-[width] duration-200 ease-out overflow-y-auto overflow-x-hidden ${
-          collapsed ? 'md:w-[74px] px-2' : 'md:w-60 px-3'
-        } py-4`}
+        className={`hidden md:flex md:flex-col md:shrink-0 md:sticky md:top-0 md:h-screen relative overflow-hidden bg-gradient-to-b from-[#043d2e] via-[#07503c] to-[#1b7a5c] dark:from-[#0f1713] dark:via-[#111613] dark:to-[#102119] text-emerald-50 border-r border-emerald-400/20 dark:border-emerald-900/50 shadow-[8px_0_28px_-14px_rgba(4,61,46,0.5)] dark:shadow-none transition-[width] duration-200 ease-out ${
+          collapsed ? 'md:w-[74px]' : 'md:w-60'
+        }`}
       >
-        {/* Brand + Collapse Toggle */}
+        {/* Subtle ambient light glows matching KPI cards */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-16 -left-12 w-48 h-48 rounded-full bg-emerald-300/15 blur-3xl dark:bg-emerald-500/10"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-20 -right-14 w-56 h-56 rounded-full bg-teal-200/15 blur-3xl dark:bg-emerald-400/8"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none inset-y-0 right-0 w-px absolute bg-gradient-to-b from-white/20 via-white/8 to-white/15 dark:from-emerald-400/20 dark:via-emerald-500/10 dark:to-emerald-400/15"
+        />
+
+        {/* Pinned Brand Header + Collapse Toggle */}
         <div
-          className={`flex items-center mb-5 ${
-            collapsed ? 'flex-col gap-2.5 px-0' : 'justify-between gap-2 px-1'
-          }`}
+          className={`relative z-10 shrink-0 pt-4 pb-3 ${collapsed ? 'px-2' : 'px-3'}`}
         >
-          <a
-            href="#/"
-            title={settings.shop_name}
-            className="flex items-center gap-2.5 min-w-0 group"
+          <div
+            className={`flex items-center ${
+              collapsed ? 'flex-col gap-2.5 px-0' : 'justify-between gap-2 px-1'
+            }`}
           >
-            <BrandLogo logo={settings.logo} size={34} inverted />
-            {!collapsed && (
-              <span className="font-display text-sm font-bold text-white tracking-tight truncate group-hover:text-emerald-200 transition-colors">
-                {settings.shop_name}
-              </span>
-            )}
-          </a>
-          <button
-            type="button"
-            onClick={() => setCollapsed((c) => !c)}
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 hover:scale-105 text-emerald-100 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-all duration-150"
-          >
-            {collapsed ? (
-              <PanelLeftOpen className="w-4 h-4" strokeWidth={2} />
-            ) : (
-              <PanelLeftClose className="w-4 h-4" strokeWidth={2} />
-            )}
-          </button>
+            <a
+              href="#/"
+              title={settings.shop_name}
+              className="flex items-center gap-2.5 min-w-0 group"
+            >
+              <BrandLogo logo={settings.logo} size={34} inverted />
+              {!collapsed && (
+                <span className="font-display text-sm font-bold text-white tracking-tight truncate group-hover:text-emerald-100 transition-colors">
+                  {settings.shop_name}
+                </span>
+              )}
+            </a>
+            <button
+              type="button"
+              onClick={() => setCollapsed((c) => !c)}
+              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/25 hover:scale-105 text-emerald-100 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-all duration-150"
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="w-4 h-4" strokeWidth={2} />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" strokeWidth={2} />
+              )}
+            </button>
+          </div>
         </div>
 
-        {/* Navigation Links (grouped for clarity) */}
-        <nav className="flex-1 flex flex-col gap-3.5" aria-label="Main navigation">
+        {/* Scrollable Navigation Links (grouped with subtle hairlines) */}
+        <nav
+          className={`relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden sidebar-scroll flex flex-col gap-2.5 py-2 ${
+            collapsed ? 'px-2' : 'px-3'
+          }`}
+          aria-label="Main navigation"
+        >
           {NAV_SECTIONS.map((section, sectionIdx) => (
-            <div key={section.title} className="flex flex-col gap-0.5">
-              {!collapsed ? (
-                <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.09em] text-emerald-200/55 dark:text-neutral-500 select-none">
+            <div
+              key={section.title}
+              className={`flex flex-col gap-0.5 ${
+                sectionIdx > 0
+                  ? 'pt-2.5 border-t border-white/[0.11] dark:border-white/[0.06]'
+                  : ''
+              }`}
+            >
+              {!collapsed && (
+                <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-emerald-100/60 dark:text-emerald-200/45 select-none">
                   {section.title}
                 </div>
-              ) : (
-                sectionIdx > 0 && (
-                  <div
-                    aria-hidden="true"
-                    className="h-px bg-white/10 dark:bg-neutral-800 mx-2.5 mb-1.5 -mt-1.5"
-                  />
-                )
               )}
               {section.items.map(({ href, key, icon: Icon }) => {
                 const active = isRouteActive(currentHash, href);
@@ -221,19 +245,25 @@ export function AppShell({
                     href={href}
                     title={collapsed ? label : undefined}
                     aria-label={label}
-                    className={`group relative flex items-center rounded-xl transition-all duration-150 ease-out whitespace-nowrap ${
+                    className={`group relative flex items-center rounded-xl transition-colors duration-150 ease-out whitespace-nowrap ${
                       collapsed ? 'justify-center h-9 w-full' : 'gap-2.5 px-2.5 h-9'
                     } ${
                       active
-                        ? 'bg-white text-emerald-950 font-semibold shadow-[0_1px_3px_rgba(0,0,0,0.16)] dark:bg-emerald-500/15 dark:text-emerald-300 dark:shadow-none dark:ring-1 dark:ring-emerald-500/30'
-                        : 'text-emerald-50/85 dark:text-neutral-300 hover:bg-white/10 dark:hover:bg-neutral-800/80 hover:text-white dark:hover:text-neutral-100'
+                        ? 'bg-gradient-to-r from-[#23906d] via-[#197a5b] to-[#116048] text-white font-semibold dark:from-emerald-700/60 dark:via-emerald-800/50 dark:to-emerald-900/40 dark:text-emerald-100'
+                        : 'text-emerald-50/88 dark:text-neutral-300 hover:bg-white/10 dark:hover:bg-neutral-800/80 hover:text-white dark:hover:text-neutral-100'
                     }`}
                   >
+                    {active && !collapsed && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-emerald-300 dark:bg-emerald-400"
+                      />
+                    )}
                     <Icon
                       className={`w-[17px] h-[17px] shrink-0 transition-colors duration-150 ${
                         active
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-emerald-200/80 dark:text-neutral-400 group-hover:text-white dark:group-hover:text-emerald-300'
+                          ? 'text-white dark:text-emerald-300'
+                          : 'text-emerald-100/80 dark:text-neutral-400 group-hover:text-white dark:group-hover:text-emerald-300'
                       }`}
                       strokeWidth={active ? 2.2 : 1.85}
                     />
@@ -245,14 +275,18 @@ export function AppShell({
           ))}
         </nav>
 
-        {/* Bottom Sign Out */}
-        <div className="pt-3 mt-3 border-t border-white/15 dark:border-neutral-800">
+        {/* Pinned Bottom Sign Out */}
+        <div
+          className={`relative z-10 shrink-0 py-3 border-t border-white/15 dark:border-neutral-800 ${
+            collapsed ? 'px-2' : 'px-3'
+          }`}
+        >
           <button
             type="button"
             onClick={() => void handleLogout()}
             title={collapsed ? translate(lang, 'logout') : undefined}
             aria-label={translate(lang, 'logout')}
-            className={`w-full flex items-center justify-center gap-2 rounded-xl text-xs font-medium text-emerald-100 dark:text-neutral-300 bg-white/10 dark:bg-neutral-900 hover:bg-red-600 hover:text-white dark:hover:bg-red-600/90 cursor-pointer transition-all duration-150 ${
+            className={`w-full flex items-center justify-center gap-2 rounded-xl text-xs font-medium text-emerald-100 dark:text-neutral-300 bg-white/10 dark:bg-neutral-900 hover:bg-red-600 hover:text-white dark:hover:bg-red-600/90 cursor-pointer transition-colors duration-150 ${
               collapsed ? 'p-2' : 'px-3 py-2.5'
             }`}
           >
@@ -264,8 +298,8 @@ export function AppShell({
 
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Mobile Header (compact: 52px tall, deep emerald theme) */}
-        <header className="md:hidden sticky top-0 z-30 h-13 px-3 bg-emerald-900 dark:bg-[#111512] text-white border-b border-emerald-800 dark:border-neutral-800 flex items-center justify-between gap-2">
+        {/* Mobile Header (compact: 52px tall, matching emerald gradient) */}
+        <header className="md:hidden sticky top-0 z-30 h-13 px-3 bg-gradient-to-r from-[#043d2e] via-[#07503c] to-[#1b7a5c] dark:from-[#0f1713] dark:via-[#111613] dark:to-[#102119] text-white border-b border-emerald-400/20 dark:border-emerald-900/50 shadow-[0_6px_18px_-10px_rgba(4,61,46,0.55)] flex items-center justify-between gap-2">
           <a href="#/" className="flex items-center gap-2 min-w-0">
             <BrandLogo logo={settings.logo} size={28} inverted />
             <span className="font-display text-sm font-bold text-white truncate">
@@ -302,6 +336,50 @@ export function AppShell({
             >
               <LogOut className="w-4 h-4" strokeWidth={2} />
             </button>
+          </div>
+        </header>
+
+        {/* Desktop Global Topbar */}
+        <header className="hidden md:block sticky top-0 z-20 no-print bg-[#eff5ec]/90 dark:bg-[#0a0a0a]/90 backdrop-blur-md border-b border-emerald-950/8 dark:border-neutral-800/90">
+          <div className="w-full max-w-[1360px] mx-auto px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
+            <div className="flex-1 min-w-0 max-w-md">
+              <GlobalSearchBar />
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <HeaderSeasonSwitcher />
+              <HeaderUndoButton />
+              <button
+                type="button"
+                onClick={() => setCalcOpen((prev) => !prev)}
+                title="Calculator (Alt+C)"
+                aria-label="Calculator (Alt+C)"
+                className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                  calcOpen
+                    ? 'bg-emerald-700 border-emerald-700 text-white dark:bg-emerald-600 dark:border-emerald-600'
+                    : 'bg-white hover:bg-slate-50 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600'
+                }`}
+              >
+                <img
+                  src="./assets/aistudio/calculator_84dc6266.png"
+                  alt=""
+                  draggable={false}
+                  className="w-4 h-4 object-contain shrink-0"
+                />
+              </button>
+              {!isNewInvoicePage && (
+                <a
+                  href="#/invoice/new"
+                  title="New Invoice (Ctrl+I)"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold bg-orange-600 hover:bg-orange-700 dark:bg-orange-500 dark:hover:bg-orange-400 text-white shadow-sm transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+                  <span>New Invoice</span>
+                  <span className="hidden xl:inline text-[10px] font-normal opacity-85 ml-0.5">
+                    Ctrl+I
+                  </span>
+                </a>
+              )}
+            </div>
           </div>
         </header>
 

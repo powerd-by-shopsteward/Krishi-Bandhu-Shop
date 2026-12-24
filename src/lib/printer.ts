@@ -83,7 +83,7 @@ export function buildEscPosInvoiceText(
     lines.push(productLineLabel(item).substring(0, 32));
     lines.push(
       padReceiptLine(
-        `  ${formatInvoiceQty(item.qty, item.unit)} x ${Number(item.price).toFixed(2)}`,
+        `  ${formatInvoiceQty(item.qty, item.unit)} x ${formatUnitRate(item.price)}`,
         Number(item.total).toFixed(2)
       )
     );
@@ -98,10 +98,15 @@ export function buildEscPosInvoiceText(
   lines.push(
     padReceiptLine('Total:', `Rs.${formatInrNumber(inv.total)}`),
     padReceiptLine('Paid:', `Rs.${formatInrNumber(inv.paid)}`),
-    padReceiptLine('Due:', `Rs.${formatInrNumber(inv.due)}`),
+    padReceiptLine('Due:', `Rs.${formatInrNumber(inv.due)}`)
+  );
+  if (Number(inv.due) <= 0 && Number(inv.total) > 0) {
+    lines.push('--------------------------------', '         [ FULL PAID ]');
+  }
+  lines.push(
     '',
     'Thank you! Visit again.',
-    settings.upi || ''
+    Number(inv.due) > 0 ? settings.upi || '' : ''
   );
   return lines.join('\n') + '\n\n\n';
 }
@@ -120,7 +125,12 @@ export function buildEscPosStatementText(
     `Name: ${cust.name}`,
   ];
   if (cust.phone) lines.push(`Phone: ${cust.phone}`);
+  if (cust.farmer_id) lines.push(`Farmer ID: ${cust.farmer_id}`);
   lines.push(
+    '--------------------------------',
+    padReceiptLine('Total Bought:', `Rs.${formatInrNumber(cust.total_bought)}`),
+    padReceiptLine('Total Paid:', `Rs.${formatInrNumber(cust.total_paid)}`),
+    padReceiptLine('Overall Due:', `Rs.${formatInrNumber(cust.due)}`),
     '--------------------------------',
     padReceiptLine('Date  Ref', 'Amount'),
     '--------------------------------'
@@ -244,6 +254,11 @@ export async function printThermal58mm(
           ${settings.upi ? `<div class="qr-upi">${escapeHtml(settings.upi)}</div>` : ''}
           <div class="qr-amt">Due: Rs.${escapeHtml(formatInrNumber(inv.due))}</div>
         </div>`
+      : '';
+
+  const paidStampHtml =
+    Number(inv.due) <= 0 && Number(inv.total) > 0
+      ? `<div class="paid-stamp-wrap"><div class="paid-stamp">FULL PAID</div></div>`
       : '';
 
   const html = `<!doctype html>
@@ -385,6 +400,21 @@ export async function printThermal58mm(
     }
     .qr-upi { font-size: 8px; word-break: break-all; }
     .qr-amt { font-size: 9.5px; font-weight: 900; margin-top: 0.5mm; }
+    .paid-stamp-wrap {
+      border-top: 1px dashed #000000;
+      margin-top: 2.2mm;
+      padding-top: 2.2mm;
+      text-align: center;
+    }
+    .paid-stamp {
+      display: inline-block;
+      border: 2px solid #000000;
+      padding: 1mm 3.5mm;
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 1.5px;
+      transform: rotate(-2deg);
+    }
     .footer {
       border-top: 1px dashed #000000;
       margin-top: 2.5mm;
@@ -437,6 +467,7 @@ export async function printThermal58mm(
 
     ${notesHtml}
     ${qrHtml}
+    ${paidStampHtml}
 
     <div class="footer">Thank you! Visit again.</div>
   </div>

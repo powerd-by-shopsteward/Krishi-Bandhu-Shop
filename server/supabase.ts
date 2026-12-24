@@ -79,3 +79,40 @@ export async function fetchAllRows<T = Record<string, unknown>>(
 
   return all;
 }
+
+/** Fetches all rows matching an equality filter in 1000-row pages (bypasses Supabase cap). */
+export async function fetchAllByEq<T = Record<string, unknown>>(
+  client: SupabaseClient,
+  tableName: string,
+  eqColumn: string,
+  eqValue: string,
+  orderColumn?: string,
+  ascending = true
+): Promise<T[]> {
+  const all: T[] = [];
+  const pageSize = 1000;
+  let from = 0;
+  let safety = 0;
+
+  while (safety < 200) {
+    safety += 1;
+    let query = client
+      .from(tableName)
+      .select('*')
+      .eq(eqColumn, eqValue)
+      .range(from, from + pageSize - 1);
+    if (orderColumn) {
+      query = query.order(orderColumn, { ascending });
+    }
+    const { data, error } = await query;
+    if (error) {
+      throw new Error(`Failed loading ${tableName}: ${error.message}`);
+    }
+    const chunk = (data || []) as T[];
+    all.push(...chunk);
+    if (chunk.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return all;
+}

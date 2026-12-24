@@ -504,7 +504,7 @@ export function GlobalSearchBar() {
   };
 
   return (
-    <div ref={wrapRef} className="relative hidden md:block w-48 lg:w-64">
+    <div ref={wrapRef} className="relative hidden md:block w-full max-w-sm">
       <div className="relative flex items-center">
         <Search className="w-3.5 h-3.5 text-slate-400 dark:text-neutral-500 absolute left-2.5 pointer-events-none" />
         <input
@@ -544,7 +544,7 @@ export function GlobalSearchBar() {
         <div
           role="listbox"
           aria-label="Search results"
-          className="absolute right-0 mt-1.5 w-[360px] max-w-[90vw] max-h-[420px] overflow-y-auto rounded-xl bg-white dark:bg-neutral-900 border border-slate-200 dark:border-neutral-700 shadow-2xl z-50"
+          className="absolute left-0 mt-1.5 w-[420px] max-w-[90vw] max-h-[420px] overflow-y-auto rounded-xl bg-white dark:bg-neutral-900 border border-slate-200 dark:border-neutral-700 shadow-2xl z-50"
         >
           <ResultsList
             results={results}

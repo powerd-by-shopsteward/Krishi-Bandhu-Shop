@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Chart, ChartConfiguration, Plugin, ScriptableContext } from 'chart.js';
 import { Activity, BarChart3 } from 'lucide-react';
 import { formatRupees } from '../../shared/formatters.ts';
@@ -6,6 +6,7 @@ import type {
   DashboardSummary,
   SalesTrendRange,
   SalesTrendSeries,
+  SeasonTrendRange,
   ThemeMode,
 } from '../../shared/types.ts';
 import { ChartCanvas } from './ChartCanvas.tsx';
@@ -13,10 +14,16 @@ import { Card } from './Primitives.tsx';
 
 type ChartStyle = 'area' | 'bar';
 
-const RANGE_OPTIONS: { value: SalesTrendRange; label: string; short: string }[] = [
+const ALL_TIME_RANGE_OPTIONS: { value: SalesTrendRange; label: string; short: string }[] = [
   { value: '8w', label: '8 Weeks', short: '8W' },
   { value: '12m', label: '12 Months', short: '12M' },
   { value: '3y', label: '3 Years', short: '3Y' },
+  { value: 'yearly', label: 'Yearly', short: 'Yr' },
+];
+
+const SEASON_RANGE_OPTIONS: { value: SeasonTrendRange; label: string; short: string }[] = [
+  { value: 'days', label: 'Days', short: 'Days' },
+  { value: 'weeks', label: 'Weeks', short: 'Weeks' },
 ];
 
 function formatCompactRupee(value: number): string {
@@ -122,16 +129,34 @@ export function SalesTrendCard({
   data: DashboardSummary;
   theme: ThemeMode;
 }) {
+  const seasonTrends = data.seasonTrends || null;
+  const isSeasonMode = Boolean(seasonTrends);
   const [range, setRange] = useState<SalesTrendRange>('12m');
+  const [seasonRange, setSeasonRange] = useState<SeasonTrendRange>(
+    () => seasonTrends?.defaultView || 'days'
+  );
   const [style, setStyle] = useState<ChartStyle>('area');
 
+  useEffect(() => {
+    if (seasonTrends) {
+      setSeasonRange(seasonTrends.defaultView);
+    }
+  }, [seasonTrends?.seasonId, seasonTrends?.defaultView]);
+
+  const activeRangeKey = isSeasonMode ? `s-${seasonTrends!.seasonId}-${seasonRange}` : `a-${range}`;
+
   const series = useMemo<SalesTrendSeries>(() => {
+    if (seasonTrends) {
+      return seasonRange === 'weeks' ? seasonTrends.weeks : seasonTrends.days;
+    }
     if (data.trends && data.trends[range]) return data.trends[range];
     return buildFallbackSeries(data);
-  }, [data, range]);
+  }, [data, range, seasonTrends, seasonRange]);
 
   const isDark = theme === 'dark';
   const hasSales = series.total > 0;
+  const isSparse = series.points.length <= 2;
+  const isSinglePoint = series.points.length === 1;
 
   const chartConfig = useMemo<ChartConfiguration<'line' | 'bar'>>(() => {
     const maxVal = Math.max(0, ...series.values);
@@ -157,13 +182,14 @@ export function SalesTrendCard({
         },
       },
       x: {
+        offset: isSparse,
         border: { display: false },
         ticks: {
           color: isDark ? '#8a8a8a' : '#64748b',
           font: { size: 11, family: '"Plus Jakarta Sans", system-ui, sans-serif' },
           maxRotation: 0,
           autoSkip: true,
-          maxTicksLimit: range === '8w' ? 8 : 12,
+          maxTicksLimit: isSeasonMode ? 10 : range === '8w' ? 8 : 12,
           padding: 6,
         },
         grid: { display: false },
@@ -225,7 +251,7 @@ export function SalesTrendCard({
               hoverBackgroundColor: isDark ? '#6ee7b7' : '#065f46',
               borderRadius: { topLeft: 8, topRight: 8, bottomLeft: 2, bottomRight: 2 },
               borderSkipped: false,
-              maxBarThickness: 38,
+              maxBarThickness: isSinglePoint ? 64 : 38,
               minBarLength: hasSales ? 0 : 3,
             },
           ],
@@ -274,8 +300,8 @@ export function SalesTrendCard({
             tension: 0.42,
             fill: true,
             borderWidth: 2.75,
-            pointRadius: hasSales ? 3 : 2.5,
-            pointHoverRadius: 6,
+            pointRadius: isSinglePoint ? 6 : hasSales ? 3.25 : 2.5,
+            pointHoverRadius: isSinglePoint ? 8 : 6,
             pointBackgroundColor: isDark ? '#141414' : '#ffffff',
             pointHoverBackgroundColor: stroke,
             pointBorderColor: stroke,
@@ -316,7 +342,7 @@ export function SalesTrendCard({
       },
       plugins: [crosshairPlugin, glowPlugin],
     };
-  }, [series, style, isDark, range, hasSales, data.trends]);
+  }, [series, style, isDark, range, isSeasonMode, isSparse, isSinglePoint, hasSales, data.trends]);
 
   return (
     <Card className="lg:col-span-2 flex flex-col gap-4 overflow-hidden">
@@ -331,33 +357,54 @@ export function SalesTrendCard({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           {/* Range segmented control */}
           <div
             role="tablist"
             aria-label="Sales trend timeframe"
             className="inline-flex items-center p-1 rounded-xl bg-[#eff5ec] dark:bg-neutral-900 border border-emerald-950/6 dark:border-neutral-800"
           >
-            {RANGE_OPTIONS.map((opt) => {
-              const active = range === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setRange(opt.value)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-white dark:bg-neutral-800 text-emerald-900 dark:text-emerald-400 shadow-[0_1px_3px_rgba(6,78,59,0.12)] dark:shadow-none'
-                      : 'text-slate-600 dark:text-neutral-400 hover:text-slate-900 dark:hover:text-neutral-200'
-                  }`}
-                >
-                  <span className="hidden sm:inline">{opt.label}</span>
-                  <span className="sm:hidden">{opt.short}</span>
-                </button>
-              );
-            })}
+            {isSeasonMode
+              ? SEASON_RANGE_OPTIONS.map((opt) => {
+                  const active = seasonRange === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSeasonRange(opt.value)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-white dark:bg-neutral-800 text-emerald-900 dark:text-emerald-400 shadow-[0_1px_3px_rgba(6,78,59,0.12)] dark:shadow-none'
+                          : 'text-slate-600 dark:text-neutral-400 hover:text-slate-900 dark:hover:text-neutral-200'
+                      }`}
+                    >
+                      <span className="hidden sm:inline">{opt.label}</span>
+                      <span className="sm:hidden">{opt.short}</span>
+                    </button>
+                  );
+                })
+              : ALL_TIME_RANGE_OPTIONS.map((opt) => {
+                  const active = range === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setRange(opt.value)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-white dark:bg-neutral-800 text-emerald-900 dark:text-emerald-400 shadow-[0_1px_3px_rgba(6,78,59,0.12)] dark:shadow-none'
+                          : 'text-slate-600 dark:text-neutral-400 hover:text-slate-900 dark:hover:text-neutral-200'
+                      }`}
+                    >
+                      <span className="hidden sm:inline">{opt.label}</span>
+                      <span className="sm:hidden">{opt.short}</span>
+                    </button>
+                  );
+                })}
           </div>
 
           {/* Chart style toggle */}
@@ -394,7 +441,7 @@ export function SalesTrendCard({
 
       {/* Inline summary metrics */}
       <div
-        key={`stats-${range}`}
+        key={`stats-${activeRangeKey}`}
         className="kb-chart-enter grid grid-cols-3 gap-3 px-3.5 py-2.5 rounded-xl bg-[#f4f8f2] dark:bg-neutral-900/70 border border-emerald-950/5 dark:border-neutral-800/80"
       >
         <div className="min-w-0">
@@ -434,7 +481,7 @@ export function SalesTrendCard({
 
       {/* Animated Chart Area */}
       <div className="relative h-60 flex-1 min-h-[220px]">
-        <div key={`${range}-${style}-${theme}`} className="kb-chart-enter h-full w-full">
+        <div key={`${activeRangeKey}-${style}-${theme}`} className="kb-chart-enter h-full w-full">
           <ChartCanvas
             id="dash-chart"
             config={chartConfig as ChartConfiguration}

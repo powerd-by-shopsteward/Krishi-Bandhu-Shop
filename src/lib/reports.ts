@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
-import type { Customer, Invoice, InvoiceItem, ShopSettings, StatementEntry } from '../shared/types.ts';
+import type { Customer, Invoice, InvoiceItem, Payment, ShopSettings, StatementEntry } from '../shared/types.ts';
 import {
   buildUpiLink,
   fmtDate,
@@ -506,6 +506,20 @@ export async function downloadInvoice58mmPdf(
     y += 4;
   }
 
+  if (Number(inv.due) <= 0 && Number(inv.total) > 0) {
+    doc.setLineDashPattern([1, 1], 0);
+    doc.line(side, y, w - side, y);
+    doc.setLineDashPattern([], 0);
+    y += 3.5;
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.5);
+    doc.rect((w - 28) / 2, y, 28, 7);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text('FULL PAID', w / 2, y + 4.9, { align: 'center' });
+    y += 10;
+  }
+
   doc.setLineDashPattern([1, 1], 0);
   doc.line(side, y, w - side, y);
   doc.setLineDashPattern([], 0);
@@ -517,12 +531,15 @@ export async function downloadInvoice58mmPdf(
   doc.save(`${inv.invoice_no}.pdf`);
 }
 
-/** Builds & shares/downloads a customer statement PDF. */
+/** Builds & shares or directly downloads a complete A4 customer statement PDF. */
 export async function shareCustomerStatementPdf(
   settings: ShopSettings,
   cust: Customer,
-  statement: StatementEntry[]
+  statement: StatementEntry[],
+  options?: { invoices?: Invoice[]; payments?: Payment[]; downloadOnly?: boolean }
 ): Promise<'shared' | 'downloaded'> {
+  const invoices = options?.invoices || [];
+  const payments = options?.payments || [];
   const doc = new jsPDF();
   let y = 15;
   doc.setFontSize(16);
@@ -561,12 +578,93 @@ export async function shareCustomerStatementPdf(
     doc.text(`Phone: ${cust.phone}`, 14, y);
     y += 5;
   }
+  if (cust.farmer_id) {
+    doc.text(`Farmer / AgriStack ID: ${cust.farmer_id}`, 14, y);
+    y += 5;
+  }
   if (cust.address) {
     doc.text(`Address: ${cust.address}`, 14, y, { maxWidth: 180 });
     y += 5;
   }
   y += 2;
 
+  // Profile summary strip
+  const boxW = 58;
+  const stats = [
+    { label: 'Total Bought', value: `Rs.${formatInrNumber(cust.total_bought)}`, color: [15, 23, 42] as [number, number, number] },
+    { label: 'Total Paid', value: `Rs.${formatInrNumber(cust.total_paid)}`, color: [21, 128, 61] as [number, number, number] },
+    { label: 'Overall Due', value: `Rs.${formatInrNumber(cust.due)}`, color: Number(cust.due) > 0 ? [220, 38, 38] as [number, number, number] : [21, 128, 61] as [number, number, number] },
+  ];
+  stats.forEach((st, idx) => {
+    const x = 14 + idx * (boxW + 4);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(x, y, boxW, 14, 2, 2, 'FD');
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(100, 116, 139);
+    doc.text(st.label, x + 3, y + 4.8);
+    doc.setFontSize(10.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(st.color[0], st.color[1], st.color[2]);
+    doc.text(st.value, x + 3, y + 11);
+  });
+  y += 20;
+
+  if (invoices.length > 0) {
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(10.5);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`All Invoices (${invoices.length})`, 14, y);
+    y += 3;
+    autoTable(doc, {
+      startY: y,
+      head: [['Invoice #', 'Date', 'Total (Rs.)', 'Paid (Rs.)', 'Due (Rs.)']],
+      body: invoices.map((inv) => [
+        inv.invoice_no,
+        fmtDate(inv.invoice_date),
+        Number(inv.total || 0).toFixed(2),
+        Number(inv.paid || 0).toFixed(2),
+        Number(inv.due || 0).toFixed(2),
+      ]),
+      theme: 'grid',
+      headStyles: { fillColor: [21, 128, 61], textColor: 255, fontSize: 8.5 },
+      bodyStyles: { fontSize: 8 },
+      columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } },
+      margin: { left: 14, right: 14 },
+    });
+    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || y) + 7;
+  }
+
+  if (payments.length > 0) {
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(10.5);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`All Payments (${payments.length})`, 14, y);
+    y += 3;
+    autoTable(doc, {
+      startY: y,
+      head: [['Date', 'Mode', 'Amount (Rs.)', 'Notes']],
+      body: payments.map((p) => [
+        fmtDate(p.payment_date),
+        String(p.mode || '').toUpperCase(),
+        Number(p.amount || 0).toFixed(2),
+        p.notes || '-',
+      ]),
+      theme: 'grid',
+      headStyles: { fillColor: [15, 118, 110], textColor: 255, fontSize: 8.5 },
+      bodyStyles: { fontSize: 8 },
+      columnStyles: { 2: { halign: 'right' } },
+      margin: { left: 14, right: 14 },
+    });
+    y = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || y) + 7;
+  }
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(10.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Statement (Running Balance)', 14, y);
+  y += 3;
   autoTable(doc, {
     startY: y,
     head: [['Date', 'Reference', 'Debit (Rs.)', 'Credit (Rs.)', 'Balance (Rs.)']],
@@ -588,7 +686,13 @@ export async function shareCustomerStatementPdf(
   const lastY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY;
   y = (lastY || y) + 8;
 
+  if (y > 265) {
+    doc.addPage();
+    y = 20;
+  }
+  doc.setTextColor(15, 23, 42);
   doc.setFontSize(10);
+  doc.setFont('helvetica', 'normal');
   doc.text('Total Billed:', 130, y);
   doc.text(`Rs.${formatInrNumber(cust.total_bought)}`, 196, y, { align: 'right' });
   y += 5;
@@ -597,15 +701,15 @@ export async function shareCustomerStatementPdf(
   y += 6;
   doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
-  doc.setTextColor(220, 38, 38);
-  doc.text('CURRENT DUE:', 130, y);
-  doc.text(`Rs.${formatInrNumber(cust.due)}`, 196, y, { align: 'right' });
+  doc.setTextColor(Number(cust.due) > 0 ? 220 : 21, Number(cust.due) > 0 ? 38 : 128, Number(cust.due) > 0 ? 38 : 61);
+  doc.text(Number(cust.due) > 0 ? 'CURRENT DUE:' : 'STATUS:', 130, y);
+  doc.text(Number(cust.due) > 0 ? `Rs.${formatInrNumber(cust.due)}` : 'FULL PAID', 196, y, { align: 'right' });
 
   const blob = doc.output('blob');
   const fileName = `Statement-${cust.name.replace(/\s+/g, '_')}.pdf`;
   const file = new File([blob], fileName, { type: 'application/pdf' });
 
-  if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+  if (!options?.downloadOnly && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
     await navigator.share({
       files: [file],
       title: `Statement - ${cust.name}`,

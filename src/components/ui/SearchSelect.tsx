@@ -17,6 +17,7 @@ interface SearchSelectProps {
   value: string;
   placeholder?: string;
   allowAddLabel?: string;
+  clearOnSelect?: boolean;
   onSelect: (option: SearchSelectOption | null) => void;
   onAdd?: () => void;
 }
@@ -26,10 +27,12 @@ export function SearchSelect({
   value,
   placeholder = 'Search...',
   allowAddLabel,
+  clearOnSelect = false,
   onSelect,
   onAdd,
 }: SearchSelectProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const selected = useMemo(() => items.find((i) => i.id === value) || null, [items, value]);
   const [query, setQuery] = useState(
     selected ? `${selected.label}${selected.sublabel ? ` - ${selected.sublabel}` : ''}` : ''
@@ -38,12 +41,13 @@ export function SearchSelect({
   const [activeIdx, setActiveIdx] = useState(-1);
 
   useEffect(() => {
+    if (clearOnSelect) return;
     if (selected) {
       setQuery(`${selected.label}${selected.sublabel ? ` - ${selected.sublabel}` : ''}`);
     } else if (!value) {
       setQuery('');
     }
-  }, [selected, value]);
+  }, [selected, value, clearOnSelect]);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -64,6 +68,14 @@ export function SearchSelect({
   }, [items, query, selected]);
 
   function pick(item: SearchSelectOption) {
+    if (clearOnSelect) {
+      setQuery('');
+      setOpen(false);
+      setActiveIdx(-1);
+      onSelect(item);
+      requestAnimationFrame(() => inputRef.current?.focus());
+      return;
+    }
     setQuery(`${item.label}${item.sublabel ? ` - ${item.sublabel}` : ''}`);
     setOpen(false);
     setActiveIdx(-1);
@@ -79,6 +91,7 @@ export function SearchSelect({
   return (
     <div className="relative" ref={containerRef}>
       <Input
+        ref={inputRef}
         type="text"
         value={query}
         placeholder={placeholder}

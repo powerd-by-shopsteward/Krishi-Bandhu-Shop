@@ -1,5 +1,6 @@
-import type { Customer, Invoice, InvoiceItem, ShopSettings } from '../shared/types.ts';
+import type { Customer, Invoice, InvoiceItem, Payment, ShopSettings, StatementEntry } from '../shared/types.ts';
 import {
+  fmtDate,
   formatInrNumber,
   formatInvoiceQty,
   formatUnitRate,
@@ -376,6 +377,17 @@ export async function buildEscPosInvoiceBytes(
     }
   }
 
+  if (Number(inv.due) <= 0 && Number(inv.total) > 0) {
+    pushLine(buf, dash);
+    buf.push(0x1b, 0x61, 0x01);
+    buf.push(0x1b, 0x45, 0x01);
+    pushLine(buf, '+------------------+');
+    pushLine(buf, '|    FULL PAID     |');
+    pushLine(buf, '+------------------+');
+    buf.push(0x1b, 0x45, 0x00);
+    buf.push(0x1b, 0x61, 0x00);
+  }
+
   pushLine(buf, dash);
   buf.push(0x1b, 0x61, 0x01);
   buf.push(0x1b, 0x45, 0x01);
@@ -384,6 +396,148 @@ export async function buildEscPosInvoiceBytes(
   buf.push(0x1b, 0x61, 0x00);
 
   // Feed paper past tear bar + partial cut (safely ignored on non-cutter printers)
+  buf.push(0x0a, 0x0a, 0x0a, 0x0a);
+  buf.push(0x1d, 0x56, 0x42, 0x00);
+
+  return new Uint8Array(buf);
+}
+
+/**
+ * Encodes a complete 58mm ESC/POS customer statement (shop header, farmer profile totals,
+ * all invoices, all payments, running balance, and optional UPI QR for Overall Due).
+ */
+export async function buildEscPosStatementBytes(
+  settings: ShopSettings,
+  cust: Customer,
+  invoices: Invoice[],
+  payments: Payment[],
+  statement: StatementEntry[],
+  qrDataUrl?: string
+): Promise<Uint8Array> {
+  const buf: number[] = [];
+  const dash = '-'.repeat(LINE_WIDTH);
+
+  buf.push(0x1b, 0x40); // ESC @ Initialize
+  buf.push(0x1b, 0x74, 0x00); // PC437
+
+  buf.push(0x1b, 0x61, 0x01); // Center
+  buf.push(0x1b, 0x45, 0x01);
+  buf.push(0x1d, 0x21, 0x01);
+  pushLine(buf, settings.shop_name);
+  buf.push(0x1d, 0x21, 0x00);
+  buf.push(0x1b, 0x45, 0x00);
+  if (settings.owner_name) pushLine(buf, settings.owner_name);
+  if (settings.address) for (const ln of wrapLine(settings.address)) pushLine(buf, ln);
+  if (settings.phone) pushLine(buf, `Ph: ${settings.phone}`);
+  pushLine(buf, dash);
+  buf.push(0x1b, 0x45, 0x01);
+  pushLine(buf, 'CUSTOMER STATEMENT');
+  buf.push(0x1b, 0x45, 0x00);
+  buf.push(0x1b, 0x61, 0x00);
+
+  pushLine(buf, dash);
+  for (const ln of wrapLine(`Farmer: ${cust.name}`)) pushLine(buf, ln);
+  if (cust.phone) pushLine(buf, `Phone: ${cust.phone}`);
+  if (cust.farmer_id) pushLine(buf, `Farmer ID: ${cust.farmer_id}`);
+  if (cust.address) for (const ln of wrapLine(`Addr: ${cust.address}`)) pushLine(buf, ln);
+
+  pushLine(buf, dash);
+  buf.push(0x1b, 0x45, 0x01);
+  pushLine(buf, 'PROFILE SUMMARY');
+  buf.push(0x1b, 0x45, 0x00);
+  pushLine(buf, padReceiptLine('Total Bought:', `Rs.${formatInrNumber(cust.total_bought)}`, LINE_WIDTH));
+  pushLine(buf, padReceiptLine('Total Paid:', `Rs.${formatInrNumber(cust.total_paid)}`, LINE_WIDTH));
+  buf.push(0x1b, 0x45, 0x01);
+  pushLine(buf, padReceiptLine('Overall Due:', `Rs.${formatInrNumber(cust.due)}`, LINE_WIDTH));
+  buf.push(0x1b, 0x45, 0x00);
+
+  // All Invoices
+  pushLine(buf, dash);
+  buf.push(0x1b, 0x45, 0x01);
+  pushLine(buf, padReceiptLine(`INVOICES (${invoices.length})`, 'Total / Due', LINE_WIDTH));
+  buf.push(0x1b, 0x45, 0x00);
+  if (invoices.length === 0) {
+    pushLine(buf, 'No invoices');
+  } else {
+    for (const inv of invoices) {
+      pushLine(buf, padReceiptLine(`${inv.invoice_no}`, `Rs.${formatInrNumber(inv.total)}`, LINE_WIDTH));
+      const dLabel = fmtDate(inv.invoice_date);
+      const status = Number(inv.due) <= 0 ? 'PAID' : `Due Rs.${formatInrNumber(inv.due)}`;
+      pushLine(buf, padReceiptLine(` ${dLabel}`, status, LINE_WIDTH));
+    }
+  }
+
+  // All Payments
+  pushLine(buf, dash);
+  buf.push(0x1b, 0x45, 0x01);
+  pushLine(buf, padReceiptLine(`PAYMENTS (${payments.length})`, 'Amount', LINE_WIDTH));
+  buf.push(0x1b, 0x45, 0x00);
+  if (payments.length === 0) {
+    pushLine(buf, 'No payments');
+  } else {
+    for (const p of payments) {
+      pushLine(
+        buf,
+        padReceiptLine(
+          `${fmtDate(p.payment_date)} ${String(p.mode || '').toUpperCase()}`,
+          `Rs.${formatInrNumber(p.amount)}`,
+          LINE_WIDTH
+        )
+      );
+    }
+  }
+
+  // Running balance snapshot
+  if (statement.length > 0) {
+    pushLine(buf, dash);
+    buf.push(0x1b, 0x45, 0x01);
+    pushLine(buf, padReceiptLine('LEDGER', 'Bal', LINE_WIDTH));
+    buf.push(0x1b, 0x45, 0x00);
+    for (const row of statement) {
+      const left = `${row.date.slice(5)} ${row.ref}`.slice(0, 19);
+      const delta = row.debit ? `+${row.debit.toFixed(0)}` : `-${row.credit.toFixed(0)}`;
+      pushLine(buf, padReceiptLine(`${left}`, `${delta} | ${row.balance.toFixed(0)}`, LINE_WIDTH));
+    }
+  }
+
+  pushLine(buf, '='.repeat(LINE_WIDTH));
+  buf.push(0x1b, 0x45, 0x01);
+  buf.push(0x1d, 0x21, 0x01);
+  pushLine(buf, padReceiptLine('DUE:', `Rs.${formatInrNumber(cust.due)}`, LINE_WIDTH));
+  buf.push(0x1d, 0x21, 0x00);
+  buf.push(0x1b, 0x45, 0x00);
+
+  if (qrDataUrl && Number(cust.due) > 0) {
+    const qrRaster = await imageToEscPosRaster(qrDataUrl, 208, 208, 128, false);
+    if (qrRaster) {
+      pushLine(buf, dash);
+      buf.push(0x1b, 0x61, 0x01);
+      buf.push(0x1b, 0x45, 0x01);
+      pushLine(buf, 'Scan to Pay via UPI');
+      buf.push(0x1b, 0x45, 0x00);
+      buf.push(...qrRaster);
+      if (settings.upi) pushLine(buf, settings.upi);
+      pushLine(buf, `Due: Rs.${formatInrNumber(cust.due)}`);
+      buf.push(0x1b, 0x61, 0x00);
+    }
+  } else if (Number(cust.due) <= 0 && Number(cust.total_bought) > 0) {
+    pushLine(buf, dash);
+    buf.push(0x1b, 0x61, 0x01);
+    buf.push(0x1b, 0x45, 0x01);
+    pushLine(buf, '+------------------+');
+    pushLine(buf, '|    FULL PAID     |');
+    pushLine(buf, '+------------------+');
+    buf.push(0x1b, 0x45, 0x00);
+    buf.push(0x1b, 0x61, 0x00);
+  }
+
+  pushLine(buf, dash);
+  buf.push(0x1b, 0x61, 0x01);
+  buf.push(0x1b, 0x45, 0x01);
+  pushLine(buf, 'Thank you! Visit again.');
+  buf.push(0x1b, 0x45, 0x00);
+  buf.push(0x1b, 0x61, 0x00);
+
   buf.push(0x0a, 0x0a, 0x0a, 0x0a);
   buf.push(0x1d, 0x56, 0x42, 0x00);
 

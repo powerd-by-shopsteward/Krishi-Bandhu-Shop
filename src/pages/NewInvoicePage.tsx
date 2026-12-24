@@ -299,6 +299,7 @@ export function NewInvoicePage() {
               items={productOptions}
               value={productPickerVal}
               placeholder="Search product to add..."
+              clearOnSelect
               onSelect={addProduct}
             />
           </div>

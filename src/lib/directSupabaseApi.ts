@@ -6,9 +6,11 @@ import {
   fetchSeasonsSafe,
   reassignSingleRecordSeason,
   recalcSeasonsByDateRange,
+  renumberSeasonInvoices,
   resolveSeasonIdForTx,
   SEASON_TX_TABLES,
   type SeasonTxTable,
+  updateInvoiceNumber,
 } from '../../server/seasonsDb.ts';
 import { filterBySeason } from '../shared/seasons.ts';
 import {
@@ -323,6 +325,34 @@ async function fetchAllRows<T = Record<string, unknown>>(
   while (safety < 200) {
     safety += 1;
     let query = sb.from(tableName).select('*').range(from, from + pageSize - 1);
+    if (orderColumn) query = query.order(orderColumn, { ascending });
+    const { data, error } = await query;
+    if (error) throw new Error(`Failed loading ${tableName}: ${error.message}`);
+    const chunk = (data || []) as T[];
+    all.push(...chunk);
+    if (chunk.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return all;
+}
+
+async function fetchAllByEq<T = Record<string, unknown>>(
+  sb: SupabaseClient,
+  tableName: string,
+  eqColumn: string,
+  eqValue: string,
+  orderColumn?: string,
+  ascending = true
+): Promise<T[]> {
+  const all: T[] = [];
+  const pageSize = 1000;
+  let from = 0;
+  let safety = 0;
+
+  while (safety < 200) {
+    safety += 1;
+    let query = sb.from(tableName).select('*').eq(eqColumn, eqValue).range(from, from + pageSize - 1);
     if (orderColumn) query = query.order(orderColumn, { ascending });
     const { data, error } = await query;
     if (error) throw new Error(`Failed loading ${tableName}: ${error.message}`);
@@ -827,6 +857,12 @@ export async function directRequest<T>(
       return { ok: true } as unknown as T;
     }
 
+    const seasonRenumberMatch = pathname.match(/^\/api\/seasons\/([^/]+)\/renumber$/);
+    if (seasonRenumberMatch && upperMethod === 'POST') {
+      const id = decodeURIComponent(seasonRenumberMatch[1]);
+      return (await renumberSeasonInvoices(sb, id)) as unknown as T;
+    }
+
     const seasonIdMatch = pathname.match(/^\/api\/seasons\/([^/]+)$/);
     if (seasonIdMatch) {
       const id = decodeURIComponent(seasonIdMatch[1]);
@@ -887,7 +923,8 @@ export async function directRequest<T>(
 
     if (upperMethod === 'GET' && pathname === '/api/dashboard') {
       const seasonParam = String(query.get('season') || 'all');
-      const [customers, products, rawInvoices, suppliers, rawSupplierInvoices, rawSupplierPayments] =
+      const isSpecificSeason = seasonParam !== 'all' && seasonParam !== 'unassigned';
+      const [customers, products, rawInvoices, suppliers, rawSupplierInvoices, rawSupplierPayments, seasonRes] =
         await Promise.all([
           fetchAllRows<Customer>(sb, 'customers', 'created_at', false),
           fetchAllRows<Product>(sb, 'products', 'name', true),
@@ -895,7 +932,11 @@ export async function directRequest<T>(
           fetchAllRows<Supplier>(sb, 'suppliers', 'name', true),
           fetchAllRows<SupplierInvoice>(sb, 'supplier_invoices', 'bill_date', false),
           fetchAllRows<SupplierPayment>(sb, 'supplier_payments', 'payment_date', false),
+          isSpecificSeason ? fetchSeasonsSafe(sb) : Promise.resolve({ seasons: [], configured: false }),
         ]);
+      const selectedSeasonObj = isSpecificSeason
+        ? seasonRes.seasons.find((s) => s.id === seasonParam) || null
+        : null;
       const invoices = filterBySeason(rawInvoices, seasonParam);
       const supplierInvoices = filterBySeason(rawSupplierInvoices, seasonParam);
       const supplierPayments = filterBySeason(rawSupplierPayments, seasonParam);
@@ -906,6 +947,7 @@ export async function directRequest<T>(
         suppliers,
         supplierInvoices,
         supplierPayments,
+        season: selectedSeasonObj,
       });
       // Keep real Supplier Due carried forward across ALL seasons!
       const allTimeSup = computeDashboardSummary({
@@ -994,12 +1036,10 @@ export async function directRequest<T>(
       if (upperMethod === 'GET') {
         const { data: customer, error } = await sb.from('customers').select('*').eq('id', id).maybeSingle();
         if (error || !customer) throw new DirectApiError('Customer not found', 404);
-        const [invRes, payRes] = await Promise.all([
-          sb.from('invoices').select('*').eq('customer_id', id).order('invoice_date', { ascending: false }),
-          sb.from('payments').select('*').eq('customer_id', id).order('payment_date', { ascending: false }),
+        const [invoices, payments] = await Promise.all([
+          fetchAllByEq<Invoice>(sb, 'invoices', 'customer_id', id, 'invoice_date', false),
+          fetchAllByEq<Payment>(sb, 'payments', 'customer_id', id, 'payment_date', false),
         ]);
-        const invoices = (invRes.data || []) as Invoice[];
-        const payments = (payRes.data || []) as Payment[];
         return { customer, invoices, payments, statement: computeCustomerStatement(invoices, payments) } as unknown as T;
       }
       if (upperMethod === 'PUT') {
@@ -1248,10 +1288,14 @@ export async function directRequest<T>(
           );
         }
         const totals = computeInvoiceTotals(normalizedLines, parsed.data.discount, parsed.data.paid);
-        const invoiceNo = computeNextInvoiceNo(existingInvoices);
         const seasonRes = await resolveSeasonIdForTx(
           sb,
           parsed.data.season_id,
+          parsed.data.invoice_date
+        );
+        const invoiceNo = computeNextInvoiceNo(
+          existingInvoices,
+          seasonRes.season,
           parsed.data.invoice_date
         );
         const invPayload: Record<string, unknown> = {
@@ -1363,6 +1407,16 @@ export async function directRequest<T>(
       }
     }
 
+    const invNumberMatch = pathname.match(/^\/api\/invoices\/([^/]+)\/number$/);
+    if (invNumberMatch && upperMethod === 'PUT') {
+      const id = decodeURIComponent(invNumberMatch[1]);
+      try {
+        return (await updateInvoiceNumber(sb, id, String(body.invoice_no || ''))) as unknown as T;
+      } catch (err) {
+        throw new DirectApiError(err instanceof Error ? err.message : 'Could not update invoice number', 400);
+      }
+    }
+
     const invIdMatch = pathname.match(/^\/api\/invoices\/([^/]+)$/);
     if (invIdMatch) {
       const id = decodeURIComponent(invIdMatch[1]);
@@ -1466,12 +1520,10 @@ export async function directRequest<T>(
       if (upperMethod === 'GET') {
         const { data: supplier, error } = await sb.from('suppliers').select('*').eq('id', id).maybeSingle();
         if (error || !supplier) throw new DirectApiError('Supplier not found', 404);
-        const [billRes, payRes] = await Promise.all([
-          sb.from('supplier_invoices').select('*').eq('supplier_id', id).order('bill_date', { ascending: false }),
-          sb.from('supplier_payments').select('*').eq('supplier_id', id).order('payment_date', { ascending: false }),
+        const [rawBills, payments] = await Promise.all([
+          fetchAllByEq<SupplierInvoice>(sb, 'supplier_invoices', 'supplier_id', id, 'bill_date', false),
+          fetchAllByEq<SupplierPayment>(sb, 'supplier_payments', 'supplier_id', id, 'payment_date', false),
         ]);
-        const rawBills = (billRes.data || []) as SupplierInvoice[];
-        const payments = (payRes.data || []) as SupplierPayment[];
         const itemsByBill = new Map<string, SupplierInvoiceItem[]>();
         if (rawBills.length > 0) {
           const itemsRes = await sb
