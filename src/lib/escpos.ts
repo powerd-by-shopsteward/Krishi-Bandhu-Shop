@@ -2,6 +2,7 @@ import type { Customer, Invoice, InvoiceItem, ShopSettings } from '../shared/typ
 import {
   formatInrNumber,
   formatInvoiceQty,
+  formatUnitRate,
   padReceiptLine,
   productLineLabel,
   txDateTime,
@@ -328,7 +329,7 @@ export async function buildEscPosInvoiceBytes(
   } else {
     for (const it of items) {
       for (const ln of wrapLine(productLineLabel(it))) pushLine(buf, ln);
-      const qtyPart = `${toAscii(formatInvoiceQty(it.qty, it.unit))} x ${Number(it.price).toFixed(2)}`;
+      const qtyPart = `${toAscii(formatInvoiceQty(it.qty, it.unit))} x ${formatUnitRate(it.price)}`;
       const amtPart = Number(it.total).toFixed(2);
       pushLine(buf, padReceiptLine(` ${qtyPart}`, amtPart, LINE_WIDTH));
     }

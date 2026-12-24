@@ -50,7 +50,7 @@ create table if not exists public.products (
   category text default '',
   dual boolean not null default false,
   unit text,
-  price numeric(14,2) default 0,
+  price numeric(14,4) default 0,
   base_unit text,
   pack_unit text,
   pack_size numeric(14,4),
@@ -95,11 +95,11 @@ create table if not exists public.invoice_items (
   base_unit text,
   pack_unit text,
   pack_size numeric(14,4),
-  price_base numeric(14,2) not null default 0,
-  price_pack numeric(14,2) not null default 0,
+  price_base numeric(14,4) not null default 0,
+  price_pack numeric(14,4) not null default 0,
   unit text,
   qty numeric(14,4) not null default 0,
-  price numeric(14,2) not null default 0,
+  price numeric(14,4) not null default 0,
   total numeric(14,2) not null default 0,
   cost_basis numeric(14,4),
   cogs_total numeric(14,2),
@@ -427,6 +427,10 @@ $$;
 
 -- Safe idempotent upgrades for existing databases
 alter table public.products alter column price_base type numeric(14,4);
+alter table public.products alter column price type numeric(14,4);
+alter table public.invoice_items alter column price type numeric(14,4);
+alter table public.invoice_items alter column price_base type numeric(14,4);
+alter table public.invoice_items alter column price_pack type numeric(14,4);
 alter table public.supplier_invoices add column if not exists bill_mode text not null default 'amount';
 alter table public.invoice_items add column if not exists cost_basis numeric(14,4);
 alter table public.invoice_items add column if not exists cogs_total numeric(14,2);

@@ -355,8 +355,8 @@ export function NewInvoicePage() {
                     <td className="px-3 py-2.5">
                       <Input
                         type="number"
-                        step="0.001"
-                        min="0.001"
+                        step="any"
+                        min="0.0001"
                         required
                         className="text-right font-mono tabular-nums"
                         value={line.qty}
@@ -366,7 +366,7 @@ export function NewInvoicePage() {
                     <td className="px-3 py-2.5">
                       <Input
                         type="number"
-                        step="0.01"
+                        step="any"
                         min="0"
                         required
                         className="text-right font-mono tabular-nums"

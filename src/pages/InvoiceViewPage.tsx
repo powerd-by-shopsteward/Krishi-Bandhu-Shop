@@ -15,6 +15,7 @@ import {
   formatInrNumber,
   formatInvoiceQty,
   formatRupees,
+  formatUnitRate,
   productLineLabel,
   txDateTime,
 } from '../shared/formatters.ts';
@@ -164,7 +165,7 @@ export function InvoiceViewPage({
         rows: items.map((it) => [
           productLineLabel(it),
           formatInvoiceQty(it.qty, it.unit),
-          formatRupees(it.price),
+          `₹${formatUnitRate(it.price)}`,
           formatRupees(it.total),
         ]),
       },
@@ -387,7 +388,7 @@ export function InvoiceViewPage({
                     <td className="py-1.5 pr-2">
                       <div className="font-medium">{productLineLabel(it)}</div>
                       <div className="text-[10px] text-slate-500">
-                        @ {Number(it.price).toFixed(2)}
+                        @ {formatUnitRate(it.price)}
                       </div>
                     </td>
                     <td className="py-1.5 text-right whitespace-nowrap align-top">

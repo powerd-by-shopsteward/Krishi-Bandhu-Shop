@@ -79,6 +79,19 @@ export function formatNum(value: number | string | null | undefined): string {
   return v % 1 === 0 ? String(v) : v.toFixed(2).replace(/\.?0+$/, '');
 }
 
+/** Formats unit rates with at least 2 decimals and up to 4 exact decimals (e.g. 0.016, 0.09, 120.00). */
+export function formatUnitRate(value: number | string | null | undefined): string {
+  const num = Number(value || 0);
+  if (!Number.isFinite(num)) return '0.00';
+  const rounded4 = Math.round(num * 10000) / 10000;
+  const fixed4 = rounded4.toFixed(4);
+  const trimmed = fixed4.replace(/0+$/, '');
+  const dotIdx = trimmed.indexOf('.');
+  if (dotIdx === -1) return `${trimmed}.00`;
+  const decLen = trimmed.length - dotIdx - 1;
+  return decLen < 2 ? `${trimmed}${'0'.repeat(2 - decLen)}` : trimmed;
+}
+
 /** Converts 1200 gram -> 1.2 kg, 1500 ml -> 1.5 lit, pluralizes pack units. */
 export function formatInvoiceQty(qty: number | string, unit?: string | null): string {
   const q = Number(qty);

@@ -157,6 +157,10 @@ begin
 end;
 $$;
 alter table public.products alter column price_base type numeric(14,4);
+alter table public.products alter column price type numeric(14,4);
+alter table public.invoice_items alter column price type numeric(14,4);
+alter table public.invoice_items alter column price_base type numeric(14,4);
+alter table public.invoice_items alter column price_pack type numeric(14,4);
 alter table public.supplier_invoices add column if not exists bill_mode text not null default 'amount';
 alter table public.invoice_items add column if not exists cost_basis numeric(14,4);
 alter table public.invoice_items add column if not exists cogs_total numeric(14,2);
@@ -378,7 +382,7 @@ function buildProductDbPayload(p: {
       costBase: Number(p.price_base || 0),
     });
     const finalPriceBase = Number(p.price_base || 0) > 0 ? round4(Number(p.price_base)) : sellPair.costBase;
-    const finalPricePack = Number(p.price_pack || 0) > 0 ? round2(Number(p.price_pack)) : sellPair.costPack;
+    const finalPricePack = Number(p.price_pack || 0) > 0 ? round4(Number(p.price_pack)) : sellPair.costPack;
     return {
       name: p.name,
       category: p.category || '',
@@ -401,7 +405,7 @@ function buildProductDbPayload(p: {
     category: p.category || '',
     dual: false,
     unit: p.unit || 'kg',
-    price: round2(Number(p.price || 0)),
+    price: round4(Number(p.price || 0)),
     cost: round4(Number(p.cost || 0)),
     stock: round4(Number(p.stock || 0)),
     low_stock_alert: Number(p.low_stock_alert || 0),
@@ -1230,11 +1234,11 @@ export async function directRequest<T>(
           base_unit: l.base_unit ?? null,
           pack_unit: l.pack_unit ?? null,
           pack_size: l.pack_size ?? null,
-          price_base: round2(l.price_base),
-          price_pack: round2(l.price_pack),
+          price_base: round4(l.price_base),
+          price_pack: round4(l.price_pack),
           unit: l.unit ?? null,
           qty: Number(l.qty),
-          price: round2(l.price),
+          price: round4(l.price),
         }));
         const stockCheck = checkStockAvailability(products, normalizedLines);
         if (!stockCheck.ok) {

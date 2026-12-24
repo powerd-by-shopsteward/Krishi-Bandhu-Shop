@@ -8,6 +8,7 @@ import {
   formatInrNumber,
   formatInvoiceQty,
   formatRupees,
+  formatUnitRate,
   productLineLabel,
   txDateTime,
 } from '../shared/formatters.ts';
@@ -403,7 +404,7 @@ export async function downloadInvoice58mmPdf(
     head: [['Item', 'Qty', 'Amt']],
     body: items.length
       ? items.map((it) => [
-          `${productLineLabel(it)}\n@ ${Number(it.price).toFixed(2)}`,
+          `${productLineLabel(it)}\n@ ${formatUnitRate(it.price)}`,
           formatInvoiceQty(it.qty, it.unit),
           Number(it.total).toFixed(2),
         ])

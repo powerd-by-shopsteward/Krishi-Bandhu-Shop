@@ -216,11 +216,17 @@ export function SeasonOverrideSelect({
   value,
   onChange,
   label = 'Season (auto by date)',
+  autoLabel = 'Auto (by date range)',
+  optionDetails,
+  helperText,
   className = '',
 }: {
   value: string | null | undefined;
   onChange: (next: string | null | undefined) => void;
   label?: string;
+  autoLabel?: string;
+  optionDetails?: Record<string, string>;
+  helperText?: string;
   className?: string;
 }) {
   const { seasons, seasonsConfigured } = useSeason();
@@ -241,14 +247,27 @@ export function SeasonOverrideSelect({
           else onChange(v);
         }}
       >
-        <option value="__AUTO__">Auto (by date range)</option>
-        {seasons.map((s) => (
-          <option key={s.id} value={s.id}>
-            {s.name} {s.status === 'active' ? '(Active)' : ''}
-          </option>
-        ))}
-        <option value="__NONE__">Off-Season / Untagged</option>
+        <option value="__AUTO__">{autoLabel}</option>
+        {seasons.map((s) => {
+          const detail = optionDetails?.[s.id];
+          const activeTag = s.status === 'active' ? ' (Active)' : '';
+          return (
+            <option key={s.id} value={s.id}>
+              {s.name}
+              {activeTag}
+              {detail ? ` — ${detail}` : ''}
+            </option>
+          );
+        })}
+        <option value="__NONE__">
+          Off-Season / Untagged{optionDetails?.['untagged'] ? ` — ${optionDetails['untagged']}` : ''}
+        </option>
       </Select>
+      {helperText && (
+        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+          {helperText}
+        </p>
+      )}
     </div>
   );
 }

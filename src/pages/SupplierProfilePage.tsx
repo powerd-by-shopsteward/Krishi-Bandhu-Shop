@@ -92,7 +92,7 @@ function makeDraftLine(products: ProductWithComputed[]): DraftBillLine {
 
 export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
   const { settings, toast, confirmAction } = useApp();
-  const { selectedSeason, selectedSeasonLabel, seasonsConfigured, seasonVersion, ensureSeasonOrPrompt, pushUndo } = useSeason();
+  const { seasons, selectedSeason, selectedSeasonLabel, seasonsConfigured, seasonVersion, ensureSeasonOrPrompt, pushUndo } = useSeason();
   const [supplier, setSupplier] = useState<Supplier | null>(null);
   const [totals, setTotals] = useState<SupplierTotals | null>(null);
   const [bills, setBills] = useState<SupplierInvoice[]>([]);
@@ -494,6 +494,17 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
     : null;
   const displayedBills = showSeasonSplit ? filterBySeason(bills, selectedSeason) : bills;
   const displayedPayments = showSeasonSplit ? filterBySeason(payments, selectedSeason) : payments;
+  const supplierSeasonDueDetails: Record<string, string> = {};
+  if (seasonsConfigured) {
+    for (const s of seasons) {
+      const tot = computeSupplierSeasonTotals(bills, payments, s.id);
+      supplierSeasonDueDetails[s.id] = `Due ${formatRupees(tot.due)}`;
+    }
+    const untaggedTot = computeSupplierSeasonTotals(bills, payments, 'untagged');
+    if (untaggedTot.billCount > 0 || untaggedTot.due > 0) {
+      supplierSeasonDueDetails['untagged'] = `Due ${formatRupees(untaggedTot.due)}`;
+    }
+  }
 
   const kpis: [string, string | number][] = [
     ['Total Purchase', formatRupees(totals.total_purchase)],
@@ -541,7 +552,18 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
               <Plus className="w-3.5 h-3.5" />
               Add Bill
             </Button>
-            <Button variant="gold" size="sm" onClick={() => setPayModalOpen(true)}>
+            <Button
+              variant="gold"
+              size="sm"
+              onClick={() => {
+                setPSeasonOverride(
+                  seasonsConfigured && selectedSeason !== SEASON_ALL && selectedSeason !== 'untagged'
+                    ? selectedSeason
+                    : undefined
+                );
+                setPayModalOpen(true);
+              }}
+            >
               <Wallet className="w-3.5 h-3.5" />
               Pay Supplier
             </Button>
@@ -1227,6 +1249,10 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
           </div>
           <DateTimeFields date={pDate} time={pTime} onDateChange={setPDate} onTimeChange={setPTime} />
           <SeasonOverrideSelect
+            label="Payment for Season"
+            autoLabel="Auto (by payment date)"
+            optionDetails={supplierSeasonDueDetails}
+            helperText="Pick a previous season if paying last season's bill. Overall Due always updates."
             value={pSeasonOverride}
             onChange={setPSeasonOverride}
           />

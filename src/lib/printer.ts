@@ -3,6 +3,7 @@ import type { Customer, Invoice, InvoiceItem, ShopSettings, StatementEntry } fro
 import {
   formatInrNumber,
   formatInvoiceQty,
+  formatUnitRate,
   padReceiptLine,
   productLineLabel,
   txDateTime,
@@ -218,7 +219,7 @@ export async function printThermal58mm(
             (it) => `<tr>
               <td class="col-item">
                 <div class="item-name">${escapeHtml(productLineLabel(it))}</div>
-                <div class="item-rate">@ Rs.${Number(it.price).toFixed(2)}</div>
+                <div class="item-rate">@ Rs.${formatUnitRate(it.price)}</div>
               </td>
               <td class="col-qty">${escapeHtml(formatInvoiceQty(it.qty, it.unit))}</td>
               <td class="col-amt">${Number(it.total).toFixed(2)}</td>

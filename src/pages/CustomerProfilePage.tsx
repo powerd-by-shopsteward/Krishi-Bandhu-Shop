@@ -36,7 +36,7 @@ import { CustomerFormModal } from './CustomersPage.tsx';
 
 export function CustomerProfilePage({ id }: { id: string }) {
   const { settings, toast, confirmAction } = useApp();
-  const { selectedSeason, selectedSeasonLabel, seasonsConfigured, seasonVersion, ensureSeasonOrPrompt, pushUndo } = useSeason();
+  const { seasons, selectedSeason, selectedSeasonLabel, seasonsConfigured, seasonVersion, ensureSeasonOrPrompt, pushUndo } = useSeason();
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -93,6 +93,17 @@ export function CustomerProfilePage({ id }: { id: string }) {
     : null;
   const displayedInvoices = showSeasonSplit ? filterBySeason(invoices, selectedSeason) : invoices;
   const displayedPayments = showSeasonSplit ? filterBySeason(payments, selectedSeason) : payments;
+  const customerSeasonDueDetails: Record<string, string> = {};
+  if (seasonsConfigured) {
+    for (const s of seasons) {
+      const tot = computeCustomerSeasonTotals(invoices, payments, s.id);
+      customerSeasonDueDetails[s.id] = `Due ${formatRupees(tot.due)}`;
+    }
+    const untaggedTot = computeCustomerSeasonTotals(invoices, payments, 'untagged');
+    if (untaggedTot.invoiceCount > 0 || untaggedTot.paymentCount > 0) {
+      customerSeasonDueDetails['untagged'] = `Due ${formatRupees(untaggedTot.due)}`;
+    }
+  }
 
   async function savePayment(e: React.FormEvent) {
     e.preventDefault();
@@ -376,7 +387,11 @@ export function CustomerProfilePage({ id }: { id: string }) {
             setPayMode('cash');
             setPayDate(todayStr());
             setPayTime('');
-            setPaySeasonOverride(undefined);
+            setPaySeasonOverride(
+              seasonsConfigured && selectedSeason !== SEASON_ALL && selectedSeason !== 'untagged'
+                ? selectedSeason
+                : undefined
+            );
             setPayOpen(true);
           }}
         >
@@ -572,6 +587,10 @@ export function CustomerProfilePage({ id }: { id: string }) {
             </Select>
           </div>
           <SeasonOverrideSelect
+            label="Payment for Season"
+            autoLabel="Auto (by payment date)"
+            optionDetails={customerSeasonDueDetails}
+            helperText="Pick a previous season if this customer is paying last season's due. Overall Due always updates."
             value={paySeasonOverride}
             onChange={setPaySeasonOverride}
           />
