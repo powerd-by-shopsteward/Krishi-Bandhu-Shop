@@ -23,22 +23,17 @@ jobs:
           SUPABASE_URL="${RAW_URL%/}"
 
           HTTP_CODE=$(curl -sS -o /tmp/sb_ping.txt -w "%{http_code}" --max-time 20 \
-            -X GET "${SUPABASE_URL}/rest/v1/customers?select=id&limit=1" \
+            -X POST "${SUPABASE_URL}/rest/v1/rpc/ping" \
             -H "apikey: ${ANON_KEY}" \
-            -H "Authorization: Bearer ${ANON_KEY}")
+            -H "Authorization: Bearer ${ANON_KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{}')
 
-          echo "Supabase REST ping HTTP status: ${HTTP_CODE}"
+          echo "Supabase RPC ping HTTP status: ${HTTP_CODE}"
 
-          # 200 = success; 401/403 from RLS still hits Postgres, unless the API key itself is invalid
           if [ "$HTTP_CODE" -eq 200 ]; then
-            echo "Supabase database is awake and responding."
-          elif [ "$HTTP_CODE" -eq 401 ] || [ "$HTTP_CODE" -eq 403 ]; then
-            if grep -qi "invalid api key\|jwt" /tmp/sb_ping.txt; then
-              echo "::error::Supabase rejected the API key (HTTP ${HTTP_CODE}). Check VITE_SUPABASE_ANON_KEY."
-              exit 1
-            fi
-            echo "Supabase reached (HTTP ${HTTP_CODE} — RLS protected, which is good)."
+            echo "Supabase database is awake (response: $(cat /tmp/sb_ping.txt))."
           else
-            echo "::error::Supabase ping failed with HTTP ${HTTP_CODE}."
+            echo "::error::Supabase ping failed with HTTP ${HTTP_CODE}: $(cat /tmp/sb_ping.txt)"
             exit 1
           fi
