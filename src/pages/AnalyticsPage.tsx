@@ -13,10 +13,12 @@ import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
-import { formatRupees } from '../shared/formatters.ts';
+import { formatRupees, todayStr } from '../shared/formatters.ts';
 import type { AnalyticsResponse } from '../shared/types.ts';
 import { Card, KpiCard, LoadingState, PageHeader, ReportActions } from '../components/ui/Primitives.tsx';
 import { ChartCanvas } from '../components/ui/ChartCanvas.tsx';
+
+const MONTH_NAMES_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 type TrendRange = '30d' | '12m';
 type ChartStyle = 'area' | 'bar';
@@ -48,18 +50,50 @@ function createCrosshairPlugin(isDark: boolean): Plugin {
       ctx.lineTo(x, chartArea.bottom);
       ctx.stroke();
       ctx.setLineDash([]);
+      // Soft outer halo on line chart
+      if ((chart.config as ChartConfiguration).type === 'line') {
+        const y = active[0].element.y;
+        ctx.beginPath();
+        ctx.arc(x, y, 10, 0, Math.PI * 2);
+        ctx.fillStyle = isDark ? 'rgba(52, 211, 153, 0.16)' : 'rgba(4, 120, 87, 0.12)';
+        ctx.fill();
+      }
       ctx.restore();
+    },
+  };
+}
+
+function createLineGlowPlugin(isDark: boolean): Plugin {
+  return {
+    id: 'kbAnalyticsLineGlow',
+    beforeDatasetDraw(chart: Chart) {
+      if ((chart.config as ChartConfiguration).type !== 'line') return;
+      const { ctx } = chart;
+      ctx.save();
+      ctx.shadowColor = isDark ? 'rgba(52, 211, 153, 0.3)' : 'rgba(4, 120, 87, 0.18)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 4;
+    },
+    afterDatasetDraw(chart: Chart) {
+      if ((chart.config as ChartConfiguration).type !== 'line') return;
+      chart.ctx.restore();
     },
   };
 }
 
 export function AnalyticsPage() {
   const { settings, theme, toast } = useApp();
-  const { selectedSeason, seasonVersion } = useSeason();
+  const { seasons, selectedSeason, seasonVersion } = useSeason();
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [range, setRange] = useState<TrendRange>('30d');
   const [chartStyle, setChartStyle] = useState<ChartStyle>('area');
+
+  const activeSeasonObj = useMemo(
+    () => (selectedSeason !== 'all' && selectedSeason !== 'unassigned' ? seasons.find((s) => s.id === selectedSeason) || null : null),
+    [seasons, selectedSeason]
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -82,29 +116,108 @@ export function AnalyticsPage() {
   const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(6,78,59,0.07)';
 
   const series = useMemo(() => {
-    if (!data) return { labels: [], sales: [], purchase: [], hasActivity: false };
-    if (range === '12m' && data.monthly12?.length) {
-      const sales = data.monthly12.map((m) => m.sales);
-      const purchase = data.monthly12.map((m) => m.purchase);
+    if (!data) {
       return {
-        labels: data.monthly12.map((m) => m.label),
-        sales,
-        purchase,
-        hasActivity: sales.some((v) => v > 0) || purchase.some((v) => v > 0),
+        labels: [] as string[],
+        sales: [] as number[],
+        purchase: [] as number[],
+        hasActivity: false,
+        subtitle: 'Daily activity over the last 30 days',
+        salesTotal: 0,
+        purchaseTotal: 0,
+        netTotal: 0,
+        peakValue: 0,
+        peakLabel: '',
       };
     }
+
+    const finalize = (labels: string[], sales: number[], purchase: number[], subtitle: string) => {
+      const salesTotal = sales.reduce((s, v) => s + Number(v || 0), 0);
+      const purchaseTotal = purchase.reduce((s, v) => s + Number(v || 0), 0);
+      let peakValue = 0;
+      let peakLabel = '';
+      labels.forEach((lbl, idx) => {
+        const val = Number(sales[idx] || 0);
+        if (val > peakValue) {
+          peakValue = val;
+          peakLabel = lbl;
+        }
+      });
+      return {
+        labels,
+        sales,
+        purchase,
+        hasActivity: salesTotal > 0 || purchaseTotal > 0,
+        subtitle,
+        salesTotal,
+        purchaseTotal,
+        netTotal: salesTotal - purchaseTotal,
+        peakValue,
+        peakLabel,
+      };
+    };
+
+    if (range === '12m' && data.monthly12?.length) {
+      return finalize(
+        data.monthly12.map((m) => m.label),
+        data.monthly12.map((m) => m.sales),
+        data.monthly12.map((m) => m.purchase),
+        'Monthly comparison over the last 12 months'
+      );
+    }
+
+    // When a specific season is active, scope daily chart to that season's date window instead of 29 empty days
+    if (activeSeasonObj) {
+      const map = new Map<string, { sales: number; purchase: number }>();
+      for (const row of data.daily || []) {
+        map.set(row.date, { sales: row.sales, purchase: row.purchase });
+      }
+      const dates = Array.from(map.keys()).sort();
+      const startIso = (activeSeasonObj.started_at || '').slice(0, 10) || dates[0] || todayStr();
+      const rawEnd =
+        activeSeasonObj.status === 'ended' && activeSeasonObj.ended_at
+          ? activeSeasonObj.ended_at.slice(0, 10)
+          : todayStr() > (dates[dates.length - 1] || startIso)
+            ? todayStr()
+            : dates[dates.length - 1] || startIso;
+      const endIso = rawEnd >= startIso ? rawEnd : startIso;
+      const [sy, sm, sd] = startIso.split('-').map((n) => parseInt(n, 10));
+      const [ey, em, ed] = endIso.split('-').map((n) => parseInt(n, 10));
+      const startObj = new Date(sy, (sm || 1) - 1, sd || 1);
+      const endObj = new Date(ey, (em || 1) - 1, ed || 1);
+      const dayCount = Math.min(366, Math.max(1, Math.round((endObj.getTime() - startObj.getTime()) / 86_400_000) + 1));
+      const spansYear = startIso.slice(0, 4) !== endIso.slice(0, 4);
+      const labels: string[] = [];
+      const sales: number[] = [];
+      const purchase: number[] = [];
+      for (let i = 0; i < dayCount; i++) {
+        const d = new Date(startObj.getFullYear(), startObj.getMonth(), startObj.getDate() + i);
+        const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const label = spansYear
+          ? `${d.getDate()} ${MONTH_NAMES_SHORT[d.getMonth()]} '${String(d.getFullYear()).slice(2)}`
+          : `${d.getDate()} ${MONTH_NAMES_SHORT[d.getMonth()]}`;
+        const entry = map.get(iso);
+        labels.push(label);
+        sales.push(entry ? entry.sales : 0);
+        purchase.push(entry ? entry.purchase : 0);
+      }
+      const sub =
+        dayCount === 1
+          ? `${activeSeasonObj.name} · ${labels[0]} ${startIso.slice(0, 4)} (Day 1)`
+          : `${activeSeasonObj.name} · ${dayCount} days`;
+      return finalize(labels, sales, purchase, sub);
+    }
+
     const windowRows = data.dailyWindow?.length
       ? data.dailyWindow
       : data.daily.map((d) => ({ ...d, label: d.date.slice(5) }));
-    const sales = windowRows.map((d) => d.sales);
-    const purchase = windowRows.map((d) => d.purchase);
-    return {
-      labels: windowRows.map((d) => d.label),
-      sales,
-      purchase,
-      hasActivity: sales.some((v) => v > 0) || purchase.some((v) => v > 0),
-    };
-  }, [data, range]);
+    return finalize(
+      windowRows.map((d) => d.label),
+      windowRows.map((d) => d.sales),
+      windowRows.map((d) => d.purchase),
+      'Daily activity over the last 30 days'
+    );
+  }, [data, range, activeSeasonObj]);
 
   const monthlySeries = useMemo(() => {
     if (!data) return { labels: [], sales: [], purchase: [], hasActivity: false };
@@ -122,10 +235,13 @@ export function AnalyticsPage() {
   }, [data]);
 
   const comparisonConfig = useMemo<ChartConfiguration<'line' | 'bar'>>(() => {
+    const isSparse = series.labels.length <= 2;
+    const isSinglePoint = series.labels.length === 1;
     const maxVal = Math.max(0, ...series.sales, ...series.purchase);
     const salesColor = isDark ? '#34d399' : '#047857';
     const purchaseColor = isDark ? '#fbbf24' : '#d97706';
     const crosshairPlugin = createCrosshairPlugin(isDark);
+    const glowPlugin = createLineGlowPlugin(isDark);
 
     const tooltip = {
       enabled: true,
@@ -153,6 +269,7 @@ export function AnalyticsPage() {
 
     const scales = {
       x: {
+        offset: isSparse,
         border: { display: false },
         ticks: {
           color: tickColor,
@@ -188,18 +305,34 @@ export function AnalyticsPage() {
             {
               label: 'Sales',
               data: series.sales,
-              backgroundColor: salesColor,
-              borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 2, bottomRight: 2 },
+              backgroundColor: (ctx: ScriptableContext<'bar'>) => {
+                const { ctx: c, chartArea } = ctx.chart;
+                if (!chartArea) return salesColor;
+                const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+                g.addColorStop(0, salesColor);
+                g.addColorStop(1, isDark ? 'rgba(16,185,129,0.24)' : 'rgba(4,120,87,0.26)');
+                return g;
+              },
+              hoverBackgroundColor: isDark ? '#6ee7b7' : '#065f46',
+              borderRadius: { topLeft: 8, topRight: 8, bottomLeft: 2, bottomRight: 2 },
               borderSkipped: false,
-              maxBarThickness: 26,
+              maxBarThickness: isSinglePoint ? 48 : 28,
             },
             {
               label: 'Purchases',
               data: series.purchase,
-              backgroundColor: purchaseColor,
-              borderRadius: { topLeft: 6, topRight: 6, bottomLeft: 2, bottomRight: 2 },
+              backgroundColor: (ctx: ScriptableContext<'bar'>) => {
+                const { ctx: c, chartArea } = ctx.chart;
+                if (!chartArea) return purchaseColor;
+                const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+                g.addColorStop(0, purchaseColor);
+                g.addColorStop(1, isDark ? 'rgba(251,191,36,0.22)' : 'rgba(217,119,6,0.24)');
+                return g;
+              },
+              hoverBackgroundColor: isDark ? '#fcd34d' : '#b45309',
+              borderRadius: { topLeft: 8, topRight: 8, bottomLeft: 2, bottomRight: 2 },
               borderSkipped: false,
-              maxBarThickness: 26,
+              maxBarThickness: isSinglePoint ? 48 : 28,
             },
           ],
         },
@@ -239,8 +372,8 @@ export function AnalyticsPage() {
             fill: true,
             tension: 0.42,
             borderWidth: 2.6,
-            pointRadius: range === '30d' ? 2 : 3,
-            pointHoverRadius: 6,
+            pointRadius: isSinglePoint ? 6 : range === '30d' && !activeSeasonObj ? 2 : 3.25,
+            pointHoverRadius: isSinglePoint ? 8 : 6,
             pointBackgroundColor: isDark ? '#141414' : '#ffffff',
             pointBorderColor: salesColor,
             pointBorderWidth: 2,
@@ -261,8 +394,8 @@ export function AnalyticsPage() {
             tension: 0.42,
             borderWidth: 2.2,
             borderDash: [5, 4],
-            pointRadius: range === '30d' ? 1.5 : 2.5,
-            pointHoverRadius: 5,
+            pointRadius: isSinglePoint ? 5.5 : range === '30d' && !activeSeasonObj ? 1.5 : 2.75,
+            pointHoverRadius: isSinglePoint ? 7.5 : 5.5,
             pointBackgroundColor: isDark ? '#141414' : '#ffffff',
             pointBorderColor: purchaseColor,
             pointBorderWidth: 2,
@@ -290,9 +423,9 @@ export function AnalyticsPage() {
         plugins: { legend: { display: false }, tooltip },
         scales,
       },
-      plugins: [crosshairPlugin],
+      plugins: [crosshairPlugin, glowPlugin],
     };
-  }, [series, chartStyle, isDark, tickColor, gridColor, range]);
+  }, [series, chartStyle, isDark, tickColor, gridColor, range, activeSeasonObj]);
 
   const monthlyConfig = useMemo<ChartConfiguration<'bar'>>(() => {
     const maxVal = Math.max(0, ...monthlySeries.sales, ...monthlySeries.purchase);
@@ -573,7 +706,7 @@ export function AnalyticsPage() {
               Sales vs Purchases
             </h2>
             <p className="text-xs text-slate-500 dark:text-neutral-400 mt-0.5">
-              {range === '30d' ? 'Daily activity over the last 30 days' : 'Monthly comparison over the last 12 months'}
+              {series.subtitle}
             </p>
           </div>
 
@@ -593,7 +726,7 @@ export function AnalyticsPage() {
             <div className="inline-flex items-center p-1 rounded-xl bg-[#eff5ec] dark:bg-neutral-900 border border-emerald-950/6 dark:border-neutral-800">
               {(
                 [
-                  { v: '30d', label: '30 Days' },
+                  { v: '30d', label: activeSeasonObj ? 'Season Days' : '30 Days' },
                   { v: '12m', label: '12 Months' },
                 ] as const
               ).map((opt) => (
@@ -601,7 +734,7 @@ export function AnalyticsPage() {
                   key={opt.v}
                   type="button"
                   onClick={() => setRange(opt.v)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all duration-150 cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all duration-150 cursor-pointer whitespace-nowrap ${
                     range === opt.v
                       ? 'bg-white dark:bg-neutral-800 text-emerald-900 dark:text-emerald-400 shadow-sm'
                       : 'text-slate-600 dark:text-neutral-400 hover:text-slate-900 dark:hover:text-neutral-200'
@@ -643,8 +776,63 @@ export function AnalyticsPage() {
           </div>
         </div>
 
+        {/* Inline summary metrics strip matching Dashboard Sales trend */}
+        <div
+          key={`cmp-stats-${range}-${selectedSeason}`}
+          className="kb-chart-enter grid grid-cols-2 sm:grid-cols-4 gap-3 px-3.5 py-2.5 rounded-xl bg-[#f4f8f2] dark:bg-neutral-900/70 border border-emerald-950/5 dark:border-neutral-800/80"
+        >
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-neutral-400">
+              Period Sales
+            </div>
+            <div className="font-mono tabular-nums text-sm sm:text-base font-bold text-emerald-800 dark:text-emerald-400 truncate mt-0.5">
+              {formatRupees(series.salesTotal)}
+            </div>
+          </div>
+          <div className="min-w-0 border-l border-emerald-950/8 dark:border-neutral-800 pl-3">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-neutral-400">
+              Period Purchases
+            </div>
+            <div className="font-mono tabular-nums text-sm sm:text-base font-bold text-amber-700 dark:text-amber-400 truncate mt-0.5">
+              {formatRupees(series.purchaseTotal)}
+            </div>
+          </div>
+          <div className="min-w-0 sm:border-l sm:border-emerald-950/8 dark:sm:border-neutral-800 sm:pl-3">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-neutral-400">
+              Net Difference
+            </div>
+            <div
+              className={`font-mono tabular-nums text-sm sm:text-base font-bold truncate mt-0.5 ${
+                series.netTotal >= 0
+                  ? 'text-slate-900 dark:text-emerald-400'
+                  : 'text-red-600 dark:text-red-400'
+              }`}
+            >
+              {series.netTotal >= 0 ? '+' : ''}
+              {formatRupees(series.netTotal)}
+            </div>
+          </div>
+          <div className="min-w-0 border-l border-emerald-950/8 dark:border-neutral-800 pl-3">
+            <div className="text-[11px] font-medium text-slate-500 dark:text-neutral-400">
+              Peak Sales
+            </div>
+            <div className="font-mono tabular-nums text-sm sm:text-base font-bold text-slate-900 dark:text-neutral-100 truncate mt-0.5">
+              {series.peakValue > 0 ? (
+                <span>
+                  {formatCompactRupee(series.peakValue)}{' '}
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-neutral-400">
+                    · {series.peakLabel}
+                  </span>
+                </span>
+              ) : (
+                <span className="text-slate-400 dark:text-neutral-500">—</span>
+              )}
+            </div>
+          </div>
+        </div>
+
         <div className="relative h-72">
-          <div key={`cmp-${range}-${chartStyle}-${theme}`} className="kb-chart-enter h-full w-full">
+          <div key={`cmp-${range}-${chartStyle}-${theme}-${selectedSeason}`} className="kb-chart-enter h-full w-full">
             <ChartCanvas
               id="ch1"
               config={comparisonConfig as ChartConfiguration}
