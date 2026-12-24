@@ -1,0 +1,44 @@
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    # Off-peak daily schedule (03:17 UTC / 08:47 AM IST) — more reliable than 00:00 UTC
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase Database
+        env:
+          RAW_URL: ${{ secrets.VITE_SUPABASE_URL || vars.VITE_SUPABASE_URL || secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+          ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$RAW_URL" ] || [ -z "$ANON_KEY" ]; then
+            echo "::error::Missing Supabase config. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in GitHub Repository Secrets."
+            exit 1
+          fi
+
+          SUPABASE_URL="${RAW_URL%/}"
+
+          HTTP_CODE=$(curl -sS -o /tmp/sb_ping.txt -w "%{http_code}" --max-time 20 \
+            -X GET "${SUPABASE_URL}/rest/v1/customers?select=id&limit=1" \
+            -H "apikey: ${ANON_KEY}" \
+            -H "Authorization: Bearer ${ANON_KEY}")
+
+          echo "Supabase REST ping HTTP status: ${HTTP_CODE}"
+
+          # 200 = success; 401/403 from RLS still hits Postgres, unless the API key itself is invalid
+          if [ "$HTTP_CODE" -eq 200 ]; then
+            echo "Supabase database is awake and responding."
+          elif [ "$HTTP_CODE" -eq 401 ] || [ "$HTTP_CODE" -eq 403 ]; then
+            if grep -qi "invalid api key\|jwt" /tmp/sb_ping.txt; then
+              echo "::error::Supabase rejected the API key (HTTP ${HTTP_CODE}). Check VITE_SUPABASE_ANON_KEY."
+              exit 1
+            fi
+            echo "Supabase reached (HTTP ${HTTP_CODE} — RLS protected, which is good)."
+          else
+            echo "::error::Supabase ping failed with HTTP ${HTTP_CODE}."
+            exit 1
+          fi
