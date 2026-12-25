@@ -177,7 +177,7 @@ export function SalesTrendCard({
           callback: (v: string | number) => formatCompactRupee(Number(v)),
         },
         grid: {
-          color: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(6,78,59,0.07)',
+          color: isDark ? 'rgba(52,211,153,0.08)' : 'rgba(6,78,59,0.07)',
           tickLength: 0,
         },
       },
@@ -185,7 +185,7 @@ export function SalesTrendCard({
         offset: isSparse,
         border: { display: false },
         ticks: {
-          color: isDark ? '#8a8a8a' : '#64748b',
+          color: isDark ? '#8ba396' : '#64748b',
           font: { size: 11, family: '"Plus Jakarta Sans", system-ui, sans-serif' },
           maxRotation: 0,
           autoSkip: true,
@@ -198,7 +198,7 @@ export function SalesTrendCard({
 
     const tooltip = {
       enabled: true,
-      backgroundColor: isDark ? 'rgba(20, 20, 20, 0.96)' : 'rgba(6, 46, 36, 0.95)',
+      backgroundColor: isDark ? 'rgba(11, 24, 18, 0.96)' : 'rgba(6, 46, 36, 0.95)',
       titleColor: '#ecfdf5',
       bodyColor: '#ffffff',
       footerColor: '#a7f3d0',
@@ -302,11 +302,11 @@ export function SalesTrendCard({
             borderWidth: 2.75,
             pointRadius: isSinglePoint ? 6 : hasSales ? 3.25 : 2.5,
             pointHoverRadius: isSinglePoint ? 8 : 6,
-            pointBackgroundColor: isDark ? '#141414' : '#ffffff',
+            pointBackgroundColor: isDark ? '#0f1813' : '#ffffff',
             pointHoverBackgroundColor: stroke,
             pointBorderColor: stroke,
             pointBorderWidth: 2,
-            pointHoverBorderColor: isDark ? '#141414' : '#ffffff',
+            pointHoverBorderColor: isDark ? '#0f1813' : '#ffffff',
             pointHoverBorderWidth: 2.5,
           },
         ],
@@ -490,7 +490,7 @@ export function SalesTrendCard({
         </div>
         {!hasSales && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-6">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#1a1a1a]/90 border border-emerald-950/8 dark:border-neutral-800 text-xs font-medium text-slate-500 dark:text-neutral-400 backdrop-blur-sm shadow-sm">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#132019]/90 border border-emerald-950/8 dark:border-emerald-900/50 text-xs font-medium text-slate-500 dark:text-neutral-400 backdrop-blur-sm shadow-sm">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
               No sales recorded in this period yet
             </div>

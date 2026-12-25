@@ -112,8 +112,8 @@ export function AnalyticsPage() {
   }, [load, seasonVersion]);
 
   const isDark = theme === 'dark';
-  const tickColor = isDark ? '#8a8a8a' : '#64748b';
-  const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(6,78,59,0.07)';
+  const tickColor = isDark ? '#8ba396' : '#64748b';
+  const gridColor = isDark ? 'rgba(52,211,153,0.08)' : 'rgba(6,78,59,0.07)';
 
   const series = useMemo(() => {
     if (!data) {
@@ -245,7 +245,7 @@ export function AnalyticsPage() {
 
     const tooltip = {
       enabled: true,
-      backgroundColor: isDark ? 'rgba(20, 20, 20, 0.96)' : 'rgba(6, 46, 36, 0.95)',
+      backgroundColor: isDark ? 'rgba(11, 24, 18, 0.96)' : 'rgba(6, 46, 36, 0.95)',
       titleColor: '#ecfdf5',
       bodyColor: '#ffffff',
       footerColor: '#a7f3d0',
@@ -374,7 +374,7 @@ export function AnalyticsPage() {
             borderWidth: 2.6,
             pointRadius: isSinglePoint ? 6 : range === '30d' && !activeSeasonObj ? 2 : 3.25,
             pointHoverRadius: isSinglePoint ? 8 : 6,
-            pointBackgroundColor: isDark ? '#141414' : '#ffffff',
+            pointBackgroundColor: isDark ? '#0f1813' : '#ffffff',
             pointBorderColor: salesColor,
             pointBorderWidth: 2,
           },
@@ -396,7 +396,7 @@ export function AnalyticsPage() {
             borderDash: [5, 4],
             pointRadius: isSinglePoint ? 5.5 : range === '30d' && !activeSeasonObj ? 1.5 : 2.75,
             pointHoverRadius: isSinglePoint ? 7.5 : 5.5,
-            pointBackgroundColor: isDark ? '#141414' : '#ffffff',
+            pointBackgroundColor: isDark ? '#0f1813' : '#ffffff',
             pointBorderColor: purchaseColor,
             pointBorderWidth: 2,
           },
@@ -478,7 +478,7 @@ export function AnalyticsPage() {
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: isDark ? 'rgba(20,20,20,0.96)' : 'rgba(6,46,36,0.95)',
+            backgroundColor: isDark ? 'rgba(11,24,18,0.96)' : 'rgba(6,46,36,0.95)',
             titleColor: '#ecfdf5',
             bodyColor: '#ffffff',
             footerColor: '#a7f3d0',
@@ -531,7 +531,7 @@ export function AnalyticsPage() {
             data: hasSplit ? [paid, due] : [1],
             backgroundColor: hasSplit
               ? [isDark ? '#34d399' : '#047857', isDark ? '#f87171' : '#dc2626']
-              : [isDark ? '#262626' : '#e2ece0'],
+              : [isDark ? '#1b2e24' : '#e2ece0'],
             hoverOffset: hasSplit ? 6 : 0,
             borderWidth: 0,
             borderRadius: hasSplit ? 6 : 0,
@@ -547,7 +547,7 @@ export function AnalyticsPage() {
           legend: { display: false },
           tooltip: {
             enabled: hasSplit,
-            backgroundColor: isDark ? 'rgba(20,20,20,0.96)' : 'rgba(6,46,36,0.95)',
+            backgroundColor: isDark ? 'rgba(11,24,18,0.96)' : 'rgba(6,46,36,0.95)',
             padding: 10,
             cornerRadius: 10,
             callbacks: {
@@ -841,7 +841,7 @@ export function AnalyticsPage() {
           </div>
           {!series.hasActivity && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-6">
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#1a1a1a]/90 border border-emerald-950/8 dark:border-neutral-800 text-xs font-medium text-slate-500 dark:text-neutral-400 backdrop-blur-sm shadow-sm">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#132019]/90 border border-emerald-950/8 dark:border-emerald-900/50 text-xs font-medium text-slate-500 dark:text-neutral-400 backdrop-blur-sm shadow-sm">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 No sales or purchase activity in this period yet
               </div>
@@ -879,7 +879,7 @@ export function AnalyticsPage() {
             </div>
             {!monthlySeries.hasActivity && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-6">
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#1a1a1a]/90 border border-emerald-950/8 dark:border-neutral-800 text-xs font-medium text-slate-500 dark:text-neutral-400 backdrop-blur-sm shadow-sm">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#132019]/90 border border-emerald-950/8 dark:border-emerald-900/50 text-xs font-medium text-slate-500 dark:text-neutral-400 backdrop-blur-sm shadow-sm">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                   Monthly bars appear as soon as you bill or purchase
                 </div>

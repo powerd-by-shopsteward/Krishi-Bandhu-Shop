@@ -904,7 +904,7 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
                       </div>
 
                       {line.isNew ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 rounded-lg bg-white dark:bg-[#141414] border border-emerald-200/80 dark:border-neutral-800">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 rounded-lg bg-white dark:bg-[#0f1813] border border-emerald-200/80 dark:border-emerald-900/45">
                           <div className="sm:col-span-2">
                             <Label>New product name *</Label>
                             <Input

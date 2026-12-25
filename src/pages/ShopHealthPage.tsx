@@ -143,8 +143,8 @@ export function ShopHealthPage() {
   }, [load, seasonVersion]);
 
   const isDark = theme === 'dark';
-  const tickColor = isDark ? '#8a8a8a' : '#64748b';
-  const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(6,78,59,0.07)';
+  const tickColor = isDark ? '#8ba396' : '#64748b';
+  const gridColor = isDark ? 'rgba(52,211,153,0.08)' : 'rgba(6,78,59,0.07)';
 
   const trendSummary = useMemo(() => {
     const rows = data?.trend || [];
@@ -179,7 +179,7 @@ export function ShopHealthPage() {
 
     const tooltip = {
       enabled: true,
-      backgroundColor: isDark ? 'rgba(20, 20, 20, 0.96)' : 'rgba(6, 46, 36, 0.95)',
+      backgroundColor: isDark ? 'rgba(11, 24, 18, 0.96)' : 'rgba(6, 46, 36, 0.95)',
       titleColor: '#ecfdf5',
       bodyColor: '#ffffff',
       footerColor: '#a7f3d0',
@@ -333,7 +333,7 @@ export function ShopHealthPage() {
             borderWidth: 2.6,
             pointRadius: isSinglePoint ? 6 : 3.25,
             pointHoverRadius: isSinglePoint ? 8 : 6,
-            pointBackgroundColor: isDark ? '#141414' : '#ffffff',
+            pointBackgroundColor: isDark ? '#0f1813' : '#ffffff',
             pointBorderColor: salesColor,
             pointBorderWidth: 2,
           },
@@ -351,7 +351,7 @@ export function ShopHealthPage() {
             borderDash: [5, 4],
             pointRadius: isSinglePoint ? 5.5 : 2.75,
             pointHoverRadius: isSinglePoint ? 7.5 : 5.5,
-            pointBackgroundColor: isDark ? '#141414' : '#ffffff',
+            pointBackgroundColor: isDark ? '#0f1813' : '#ffffff',
             pointBorderColor: purchaseColor,
             pointBorderWidth: 2,
           },
@@ -368,7 +368,7 @@ export function ShopHealthPage() {
             borderWidth: 2,
             pointRadius: isSinglePoint ? 5 : 2.5,
             pointHoverRadius: isSinglePoint ? 7 : 5,
-            pointBackgroundColor: isDark ? '#141414' : '#ffffff',
+            pointBackgroundColor: isDark ? '#0f1813' : '#ffffff',
             pointBorderColor: expenseColor,
             pointBorderWidth: 2,
           },
@@ -626,7 +626,7 @@ export function ShopHealthPage() {
               )}
               {!trendSummary.hasActivity && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-6">
-                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#1a1a1a]/90 border border-emerald-950/8 dark:border-neutral-800 text-xs font-medium text-slate-500 dark:text-neutral-400 backdrop-blur-sm shadow-sm">
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#132019]/90 border border-emerald-950/8 dark:border-emerald-900/50 text-xs font-medium text-slate-500 dark:text-neutral-400 backdrop-blur-sm shadow-sm">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                     No sales, purchase, or expense activity in this range yet
                   </div>

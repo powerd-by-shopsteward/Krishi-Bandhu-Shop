@@ -624,7 +624,7 @@ export function MyShopPage() {
                 y: rect.top + rect.height / 2,
               });
             }}
-            className="inline-flex items-center gap-2 h-8 px-2.5 rounded-lg bg-white dark:bg-[#1c1c1c] border border-emerald-950/12 dark:border-neutral-700 hover:border-emerald-500/60 dark:hover:border-emerald-400/60 hover:shadow-[0_0_0_3px_rgba(16,185,129,0.14)] active:scale-95 cursor-pointer transition-all duration-200 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 h-8 px-2.5 rounded-lg bg-white dark:bg-[#132019] border border-emerald-950/12 dark:border-emerald-800/55 hover:border-emerald-500/60 dark:hover:border-emerald-400/60 hover:shadow-[0_0_0_3px_rgba(16,185,129,0.14)] active:scale-95 cursor-pointer transition-all duration-200 whitespace-nowrap shrink-0"
           >
             <img
               key={theme}

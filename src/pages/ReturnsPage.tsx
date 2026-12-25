@@ -318,7 +318,7 @@ export function ReturnsPage() {
             {returns.slice(0, visibleCount).map((r) => (
               <div
                 key={r.id}
-                className="rounded-xl border border-slate-200/80 dark:border-neutral-800 bg-white dark:bg-[#191919] p-4 flex flex-col justify-between gap-3 transition-all duration-150 hover:border-emerald-600/45 dark:hover:border-emerald-500/40 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5"
+                className="rounded-xl border border-slate-200/80 dark:border-emerald-900/45 bg-white dark:bg-[#132019] p-4 flex flex-col justify-between gap-3 transition-all duration-150 hover:border-emerald-600/45 dark:hover:border-emerald-500/45 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">

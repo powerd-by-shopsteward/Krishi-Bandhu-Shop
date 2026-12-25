@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   LayoutGrid,
   UsersRound,
@@ -156,8 +156,51 @@ export function AppShell({
     }
   }, [collapsed]);
 
+  const navRef = useRef<HTMLElement>(null);
+  const itemRefs = useRef<Map<string, HTMLAnchorElement>>(new Map());
+  const hasMeasuredRef = useRef(false);
+  const [indicator, setIndicator] = useState<{ top: number; height: number; visible: boolean; animate: boolean }>({
+    top: 0,
+    height: 36,
+    visible: false,
+    animate: false,
+  });
+
+  const routeKey = (currentHash || '#/').split('?')[0];
+  const activeHref = NAV_ITEMS.find((item) => isRouteActive(currentHash, item.href))?.href || '';
+
+  const updateIndicator = useCallback(() => {
+    const navEl = navRef.current;
+    const activeEl = activeHref ? itemRefs.current.get(activeHref) : undefined;
+    if (!navEl || !activeEl) {
+      setIndicator((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+      return;
+    }
+    const navRect = navEl.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    const top = Math.round(elRect.top - navRect.top + navEl.scrollTop);
+    const height = Math.round(elRect.height);
+    const animate = hasMeasuredRef.current;
+    hasMeasuredRef.current = true;
+    setIndicator({ top, height, visible: true, animate });
+  }, [activeHref]);
+
+  useLayoutEffect(() => {
+    updateIndicator();
+  }, [updateIndicator, collapsed]);
+
+  useEffect(() => {
+    window.addEventListener('resize', updateIndicator);
+    return () => window.removeEventListener('resize', updateIndicator);
+  }, [updateIndicator]);
+
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-[#eff5ec] dark:bg-[#0a0a0a] text-slate-900 dark:text-neutral-100">
+    <div className="min-h-screen flex flex-col md:flex-row bg-[#eff5ec] dark:bg-[#09110d] text-slate-900 dark:text-neutral-100">
+      {/* Subtle forest-emerald ambient glow behind dark mode content */}
+      <div
+        aria-hidden="true"
+        className="hidden dark:block pointer-events-none fixed inset-0 z-0 bg-[radial-gradient(ellipse_60%_45%_at_85%_0%,rgba(16,185,129,0.08),transparent_70%),radial-gradient(ellipse_55%_45%_at_25%_100%,rgba(5,150,105,0.06),transparent_70%)]"
+      />
       {/* Desktop Emerald-Gradient Collapsible Sidebar */}
       <aside
         className={`hidden md:flex md:flex-col md:shrink-0 md:sticky md:top-0 md:h-screen relative overflow-hidden bg-gradient-to-b from-[#043d2e] via-[#07503c] to-[#1b7a5c] dark:from-[#0f1713] dark:via-[#111613] dark:to-[#102119] text-emerald-50 border-r border-emerald-400/20 dark:border-emerald-900/50 shadow-[8px_0_28px_-14px_rgba(4,61,46,0.5)] dark:shadow-none transition-[width] duration-200 ease-out ${
@@ -215,17 +258,38 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Scrollable Navigation Links (grouped with subtle hairlines) */}
+        {/* Scrollable Navigation Links (grouped with subtle hairlines + sliding active pill) */}
         <nav
+          ref={navRef}
           className={`relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden sidebar-scroll flex flex-col gap-2.5 py-2 ${
             collapsed ? 'px-2' : 'px-3'
           }`}
           aria-label="Main navigation"
         >
+          {/* Smoothly gliding active background pill */}
+          <div
+            aria-hidden="true"
+            style={{
+              transform: `translateY(${indicator.top}px)`,
+              height: `${indicator.height}px`,
+            }}
+            className={`pointer-events-none absolute top-0 z-0 rounded-xl bg-gradient-to-r from-[#23906d] via-[#197a5b] to-[#116048] dark:from-emerald-700/60 dark:via-emerald-800/50 dark:to-emerald-900/40 ${
+              collapsed ? 'left-2 right-2' : 'left-3 right-3'
+            } ${indicator.visible ? 'opacity-100' : 'opacity-0'} ${
+              indicator.animate
+                ? 'transition-[transform,height,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+                : 'transition-opacity duration-150'
+            }`}
+          >
+            {!collapsed && (
+              <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-emerald-300 dark:bg-emerald-400" />
+            )}
+          </div>
+
           {NAV_SECTIONS.map((section, sectionIdx) => (
             <div
               key={section.title}
-              className={`flex flex-col gap-0.5 ${
+              className={`relative z-10 flex flex-col gap-0.5 ${
                 sectionIdx > 0
                   ? 'pt-2.5 border-t border-white/[0.11] dark:border-white/[0.06]'
                   : ''
@@ -237,11 +301,15 @@ export function AppShell({
                 </div>
               )}
               {section.items.map(({ href, key, icon: Icon }) => {
-                const active = isRouteActive(currentHash, href);
+                const active = href === activeHref;
                 const label = translate(lang, key);
                 return (
                   <a
                     key={href}
+                    ref={(el) => {
+                      if (el) itemRefs.current.set(href, el);
+                      else itemRefs.current.delete(href);
+                    }}
                     href={href}
                     title={collapsed ? label : undefined}
                     aria-label={label}
@@ -249,16 +317,10 @@ export function AppShell({
                       collapsed ? 'justify-center h-9 w-full' : 'gap-2.5 px-2.5 h-9'
                     } ${
                       active
-                        ? 'bg-gradient-to-r from-[#23906d] via-[#197a5b] to-[#116048] text-white font-semibold dark:from-emerald-700/60 dark:via-emerald-800/50 dark:to-emerald-900/40 dark:text-emerald-100'
+                        ? 'text-white font-semibold dark:text-emerald-100'
                         : 'text-emerald-50/88 dark:text-neutral-300 hover:bg-white/10 dark:hover:bg-neutral-800/80 hover:text-white dark:hover:text-neutral-100'
                     }`}
                   >
-                    {active && !collapsed && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-emerald-300 dark:bg-emerald-400"
-                      />
-                    )}
                     <Icon
                       className={`w-[17px] h-[17px] shrink-0 transition-colors duration-150 ${
                         active
@@ -297,7 +359,7 @@ export function AppShell({
       </aside>
 
       {/* Main Column */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="relative z-10 flex-1 min-w-0 flex flex-col">
         {/* Mobile Header (compact: 52px tall, matching emerald gradient) */}
         <header className="md:hidden sticky top-0 z-30 h-13 px-3 bg-gradient-to-r from-[#043d2e] via-[#07503c] to-[#1b7a5c] dark:from-[#0f1713] dark:via-[#111613] dark:to-[#102119] text-white border-b border-emerald-400/20 dark:border-emerald-900/50 shadow-[0_6px_18px_-10px_rgba(4,61,46,0.55)] flex items-center justify-between gap-2">
           <a href="#/" className="flex items-center gap-2 min-w-0">
@@ -340,7 +402,7 @@ export function AppShell({
         </header>
 
         {/* Desktop Global Topbar */}
-        <header className="hidden md:block sticky top-0 z-20 no-print bg-[#eff5ec]/90 dark:bg-[#0a0a0a]/90 backdrop-blur-md border-b border-emerald-950/8 dark:border-neutral-800/90">
+        <header className="hidden md:block sticky top-0 z-20 no-print bg-[#eff5ec]/90 dark:bg-[#09110d]/85 backdrop-blur-md border-b border-emerald-950/8 dark:border-emerald-900/40">
           <div className="w-full max-w-[1360px] mx-auto px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
             <div className="flex-1 min-w-0 max-w-md">
               <GlobalSearchBar />
@@ -384,13 +446,15 @@ export function AppShell({
         </header>
 
         <main className="flex-1 w-full max-w-[1360px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-20 md:pb-8">
-          {children}
+          <div key={routeKey} className="kb-page-enter">
+            {children}
+          </div>
         </main>
 
         {/* Mobile Scrollable Bottom Nav */}
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-white dark:bg-[#141414] border-t border-emerald-900/10 dark:border-neutral-800 flex items-center overflow-x-auto px-1"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-white dark:bg-[#0f1813] border-t border-emerald-900/10 dark:border-emerald-900/45 flex items-center overflow-x-auto px-1"
         >
           {NAV_ITEMS.map(({ href, key, icon: Icon }) => {
             const active = isRouteActive(currentHash, href);

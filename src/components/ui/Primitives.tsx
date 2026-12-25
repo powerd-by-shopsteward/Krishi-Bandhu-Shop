@@ -52,7 +52,7 @@ export function Card({
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={`bg-white dark:bg-[#141414] border border-emerald-950/8 dark:border-neutral-800 rounded-2xl p-4 sm:p-5 shadow-[0_1px_2px_rgba(6,78,59,0.04)] dark:shadow-none ${className}`}
+      className={`bg-white dark:bg-[#0f1813] border border-emerald-950/8 dark:border-emerald-900/40 rounded-2xl p-4 sm:p-5 shadow-[0_1px_2px_rgba(6,78,59,0.04)] dark:shadow-none ${className}`}
       {...rest}
     >
       {children}
@@ -83,7 +83,7 @@ export function KpiCard({
   className?: string;
   aside?: React.ReactNode;
 }) {
-  const baseClass = `group relative overflow-hidden text-left bg-gradient-to-br from-[#043d2e] via-[#085540] to-[#238767] dark:from-[#141414] dark:via-[#141414] dark:to-[#141414] border border-emerald-700/35 dark:border-neutral-800 hover:border-emerald-500/60 dark:hover:border-neutral-700 rounded-2xl shadow-[0_10px_24px_-14px_rgba(6,78,59,0.55)] hover:shadow-[0_16px_30px_-14px_rgba(6,78,59,0.65)] dark:shadow-none hover:-translate-y-0.5 transition-all duration-150 flex flex-col justify-between ${
+  const baseClass = `group relative overflow-hidden text-left bg-gradient-to-br from-[#043d2e] via-[#085540] to-[#238767] dark:from-[#0f1b15] dark:via-[#101d16] dark:to-[#12261c] border border-emerald-700/35 dark:border-emerald-800/40 hover:border-emerald-500/60 dark:hover:border-emerald-500/45 rounded-2xl shadow-[0_10px_24px_-14px_rgba(6,78,59,0.55)] hover:shadow-[0_16px_30px_-14px_rgba(6,78,59,0.65)] dark:shadow-none hover:-translate-y-0.5 transition-all duration-150 flex flex-col justify-between ${
     size === 'lg' ? 'p-5 sm:p-6' : 'p-4'
   } ${onClick ? 'cursor-pointer' : ''} ${className}`;
 
