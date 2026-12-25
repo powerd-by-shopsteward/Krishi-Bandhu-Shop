@@ -2,9 +2,8 @@ name: Daily Supabase Backup to Google Drive
 
 on:
   schedule:
-    # TEST SCHEDULE: 08:30 AM IST today (03:00 UTC).
-    # To switch to 08:00 PM IST later, change this line to: '30 14 * * *'
-    - cron: '0 3 * * *'
+    # Daily at 10:00 PM IST (16:30 UTC)
+    - cron: '30 16 * * *'
   workflow_dispatch:
 
 jobs:

@@ -4,9 +4,11 @@ import {
   Copy,
   Database,
   Download,
+  FileDown,
   FileJson,
   ImagePlus,
   Lightbulb,
+  Loader2,
   Store,
   Trash2,
   Upload,
@@ -15,7 +17,10 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
-import { todayStr } from '../shared/formatters.ts';
+import { useSeason } from '../context/SeasonContext.tsx';
+import type { FullBackupPayload } from '../shared/types.ts';
+import { fmtDate, todayStr } from '../shared/formatters.ts';
+import { downloadSeasonBackupAndReport } from '../lib/seasonExport.ts';
 import { Button, Card, Input, Label, Modal, PageHeader } from '../components/ui/Primitives.tsx';
 
 type AddIntent = 'backup' | 'customers' | 'logo';
@@ -112,6 +117,7 @@ function mapCustomerArray(list: unknown[]): CustomerImportRow[] {
 
 export function MyShopPage() {
   const { settings, theme, toggleTheme, refreshSettings, toast, confirmAction } = useApp();
+  const { seasons, activeSeason, selectedSeason } = useSeason();
   const [shopName, setShopName] = useState(settings.shop_name);
   const [ownerName, setOwnerName] = useState(settings.owner_name);
   const [address, setAddress] = useState(settings.address);
@@ -129,6 +135,19 @@ export function MyShopPage() {
 
   const [schemaOpen, setSchemaOpen] = useState(false);
   const [schemaText, setSchemaText] = useState('');
+
+  const [exportSeasonId, setExportSeasonId] = useState('');
+  const [exportingSeason, setExportingSeason] = useState(false);
+
+  useEffect(() => {
+    if (!seasons.length) {
+      setExportSeasonId('');
+      return;
+    }
+    if (exportSeasonId && seasons.some((s) => s.id === exportSeasonId)) return;
+    const fromSelected = seasons.find((s) => s.id === selectedSeason);
+    setExportSeasonId(fromSelected?.id || activeSeason?.id || seasons[0].id);
+  }, [seasons, activeSeason, selectedSeason, exportSeasonId]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const upiInputRef = useRef<HTMLInputElement>(null);
@@ -520,6 +539,27 @@ export function MyShopPage() {
       toast('Backup JSON downloaded', 'success');
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Backup failed', 'error');
+    }
+  }
+
+  async function downloadSeasonPack() {
+    const season = seasons.find((s) => s.id === exportSeasonId);
+    if (!season) {
+      toast('Select a season first', 'info');
+      return;
+    }
+    setExportingSeason(true);
+    try {
+      const payload = await api.get<FullBackupPayload>('/api/backup');
+      const result = await downloadSeasonBackupAndReport(payload, season);
+      toast(
+        `Downloaded ${season.name}: JSON + PDF (${result.invoiceCount} sales, ${result.purchaseCount} purchases)`,
+        'success'
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Season export failed', 'error');
+    } finally {
+      setExportingSeason(false);
     }
   }
 
@@ -1036,18 +1076,76 @@ export function MyShopPage() {
                 Backup & Database
               </h2>
               <p className="text-xs text-slate-500 dark:text-neutral-400 mt-0.5">
-                Download a complete copy of your shop records or inspect the SQL schema.
+                Download a complete copy of your shop records, a season pack, or inspect the SQL schema.
               </p>
             </div>
-            <div className="p-5 flex flex-wrap gap-2.5">
-              <Button variant="secondary" size="sm" onClick={() => void downloadBackup()}>
-                <Download className="w-3.5 h-3.5" />
-                Download Backup JSON
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => void openSchema()}>
-                <Database className="w-3.5 h-3.5" />
-                View SQL Schema
-              </Button>
+            <div className="p-5 flex flex-col gap-4">
+              {/* Season Backup & Report (1 click -> 2 files: JSON + PDF) */}
+              <div className="flex flex-col gap-2.5 pb-4 border-b border-slate-100 dark:border-neutral-800">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800 dark:text-neutral-200">
+                    Season Backup & Report
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-neutral-400">
+                    2 files: JSON + PDF
+                  </span>
+                </div>
+                {seasons.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-neutral-400">
+                    No seasons created yet. Start a season from the top bar to export season reports.
+                  </p>
+                ) : (
+                  <>
+                    <select
+                      value={exportSeasonId}
+                      onChange={(e) => setExportSeasonId(e.target.value)}
+                      disabled={exportingSeason}
+                      aria-label="Select season to export"
+                      className="w-full h-9 rounded-lg border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 text-xs text-slate-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                    >
+                      {seasons.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} · {s.status === 'active' ? 'Active' : 'Ended'} ({fmtDate(s.started_at)}
+                          {s.ended_at ? ` - ${fmtDate(s.ended_at)}` : ' - Now'})
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      size="sm"
+                      disabled={exportingSeason || !exportSeasonId}
+                      onClick={() => void downloadSeasonPack()}
+                      className="w-full justify-center"
+                    >
+                      {exportingSeason ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          Preparing JSON + PDF...
+                        </>
+                      ) : (
+                        <>
+                          <FileDown className="w-3.5 h-3.5" />
+                          Download Season (JSON + PDF)
+                        </>
+                      )}
+                    </Button>
+                    <p className="text-[11px] text-slate-500 dark:text-neutral-400 leading-relaxed">
+                      Exports a season-only .json backup and a full .pdf report with sales, purchases, expenses, returns, Season Due, and Overall Real Due.
+                    </p>
+                  </>
+                )}
+              </div>
+
+              {/* Existing full backup & SQL schema actions */}
+              <div className="flex flex-wrap gap-2.5">
+                <Button variant="secondary" size="sm" onClick={() => void downloadBackup()}>
+                  <Download className="w-3.5 h-3.5" />
+                  Download Backup JSON
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => void openSchema()}>
+                  <Database className="w-3.5 h-3.5" />
+                  View SQL Schema
+                </Button>
+              </div>
             </div>
           </Card>
         </div>
