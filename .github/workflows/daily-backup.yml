@@ -1,0 +1,59 @@
+name: Daily Supabase Backup to Google Drive
+
+on:
+  schedule:
+    # TEST SCHEDULE: 08:30 AM IST today (03:00 UTC).
+    # To switch to 08:00 PM IST later, change this line to: '30 14 * * *'
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Export backup & upload to Google Drive
+        id: export
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || vars.VITE_SUPABASE_URL || secrets.SUPABASE_URL || vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY || vars.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_EMAIL: ${{ secrets.BACKUP_EMAIL }}
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+          GDRIVE_WEBHOOK_URL: ${{ secrets.GDRIVE_WEBHOOK_URL }}
+          GDRIVE_WEBHOOK_SECRET: ${{ secrets.GDRIVE_WEBHOOK_SECRET }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          node scripts/daily-backup.mjs
+          if [ -n "$BACKUP_ENCRYPTION_KEY" ]; then
+            echo "has_enc_key=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_enc_key=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Encrypt backup for optional artifact storage (when BACKUP_ENCRYPTION_KEY is set)
+        if: ${{ steps.export.outputs.has_enc_key == 'true' }}
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          BACKUP_FILE: ${{ steps.export.outputs.backup_file }}
+        run: |
+          openssl enc -aes-256-cbc -pbkdf2 -salt \
+            -in "${BACKUP_FILE}" \
+            -out "${BACKUP_FILE}.enc" \
+            -pass env:BACKUP_ENCRYPTION_KEY
+          echo "Encrypted backup created: ${BACKUP_FILE}.enc"
+
+      - name: Upload encrypted artifact (safe on public & private repos)
+        if: ${{ steps.export.outputs.has_enc_key == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: krishi-bandhu-backup-encrypted-${{ github.run_id }}
+          path: backup-output/*.enc
+          retention-days: 30
