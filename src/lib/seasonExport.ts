@@ -690,66 +690,8 @@ export function generateSeasonReportPdf(backup: FullBackupPayload, season: Seaso
     y = getLastTableY(doc, y) + 7;
   }
 
-  // 3. All Season Sales Invoices
-  y = drawSectionHeading(doc, `3. All Season Sales Invoices (${data.invoices.length})`, y);
-  if (data.invoices.length === 0) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(8);
-    doc.setTextColor(100, 116, 139);
-    doc.text('No invoices in this season.', 16, y + 2);
-    y += 9;
-  } else {
-    autoTable(doc, {
-      startY: y,
-      head: [['Invoice #', 'Date', 'Customer', 'Total', 'Paid', 'Due', 'Status']],
-      body: data.invoices.map((inv) => {
-        const cust = inv.customer_id ? data.customersById.get(inv.customer_id)?.name || 'Unknown' : 'Walk-in';
-        const due = Number(inv.due || 0);
-        const status = due <= 0 ? 'PAID' : Number(inv.paid || 0) > 0 ? 'PARTIAL' : 'UNPAID';
-        return [
-          inv.invoice_no,
-          fmtDate(inv.invoice_date),
-          cust,
-          rs(inv.total),
-          rs(inv.paid),
-          rs(inv.due),
-          status,
-        ];
-      }),
-      foot: [[
-        'TOTAL',
-        '',
-        `${data.invoices.length} invoice(s)`,
-        rs(summary.totalSales),
-        rs(summary.invoicePaid),
-        rs(round2(data.invoices.reduce((s, i) => s + Number(i.due || 0), 0))),
-        '',
-      ]],
-      theme: 'striped',
-      headStyles: { fillColor: [21, 128, 61], textColor: 255, fontSize: 7.4 },
-      bodyStyles: { fontSize: 7 },
-      footStyles: { fillColor: [236, 253, 245], textColor: [6, 78, 59], fontSize: 7.2, fontStyle: 'bold' },
-      columnStyles: {
-        3: { halign: 'right' },
-        4: { halign: 'right' },
-        5: { halign: 'right' },
-        6: { halign: 'center', fontStyle: 'bold' },
-      },
-      didParseCell: (hookData) => {
-        if (hookData.section === 'body' && hookData.column.index === 6) {
-          const val = String(hookData.cell.raw);
-          if (val === 'PAID') hookData.cell.styles.textColor = [21, 128, 61];
-          else if (val === 'PARTIAL') hookData.cell.styles.textColor = [180, 83, 9];
-          else hookData.cell.styles.textColor = [185, 28, 28];
-        }
-      },
-      margin: { left: 14, right: 14 },
-    });
-    y = getLastTableY(doc, y) + 7;
-  }
-
-  // 4. All Season Customer Payments
-  y = drawSectionHeading(doc, `4. Customer Payments Received in This Season (${data.payments.length})`, y);
+  // 3. All Season Customer Payments
+  y = drawSectionHeading(doc, `3. Customer Payments Received in This Season (${data.payments.length})`, y);
   if (data.payments.length === 0) {
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(8);
@@ -778,8 +720,8 @@ export function generateSeasonReportPdf(backup: FullBackupPayload, season: Seaso
     y = getLastTableY(doc, y) + 7;
   }
 
-  // 5. All Season Purchase Bills
-  y = drawSectionHeading(doc, `5. Purchase Bills in This Season (${data.supplierInvoices.length})`, y);
+  // 4. All Season Purchase Bills
+  y = drawSectionHeading(doc, `4. Purchase Bills in This Season (${data.supplierInvoices.length})`, y);
   if (data.supplierInvoices.length === 0) {
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(8);
@@ -821,8 +763,8 @@ export function generateSeasonReportPdf(backup: FullBackupPayload, season: Seaso
     y = getLastTableY(doc, y) + 7;
   }
 
-  // 6. Supplier Payments
-  y = drawSectionHeading(doc, `6. Supplier Payments in This Season (${data.supplierPayments.length})`, y);
+  // 5. Supplier Payments
+  y = drawSectionHeading(doc, `5. Supplier Payments in This Season (${data.supplierPayments.length})`, y);
   if (data.supplierPayments.length === 0) {
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(8);
@@ -851,8 +793,8 @@ export function generateSeasonReportPdf(backup: FullBackupPayload, season: Seaso
     y = getLastTableY(doc, y) + 7;
   }
 
-  // 7. Returns
-  y = drawSectionHeading(doc, `7. Returns in This Season (${data.returns.length})`, y);
+  // 6. Returns
+  y = drawSectionHeading(doc, `6. Returns in This Season (${data.returns.length})`, y);
   if (data.returns.length === 0) {
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(8);
@@ -882,8 +824,8 @@ export function generateSeasonReportPdf(backup: FullBackupPayload, season: Seaso
     y = getLastTableY(doc, y) + 7;
   }
 
-  // 8. Expenses
-  y = drawSectionHeading(doc, `8. Shop Expenses in This Season (${data.expenses.length})`, y);
+  // 7. Expenses
+  y = drawSectionHeading(doc, `7. Shop Expenses in This Season (${data.expenses.length})`, y);
   if (data.expenses.length === 0) {
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(8);
