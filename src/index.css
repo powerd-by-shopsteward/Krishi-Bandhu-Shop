@@ -167,6 +167,219 @@
   animation: kb-theme-icon-pop 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+/* Living Paddy Field Login animations */
+@keyframes kb-photo-pan {
+  0% {
+    transform: scale(1.04) translate3d(0%, 0%, 0);
+  }
+  50% {
+    transform: scale(1.11) translate3d(-1.4%, -1.2%, 0);
+  }
+  100% {
+    transform: scale(1.04) translate3d(0%, 0%, 0);
+  }
+}
+
+@keyframes kb-sun-veil {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    opacity: 0.46;
+    transform: translate3d(-18px, 10px, 0);
+  }
+}
+
+@keyframes kb-aurora-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(28px, -18px, 0) scale(1.09);
+    opacity: 1;
+  }
+}
+
+@keyframes kb-aurora-drift-slow {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(-24px, 16px, 0) scale(1.06);
+    opacity: 0.92;
+  }
+}
+
+@keyframes kb-mote-rise {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.75);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.85;
+  }
+  78% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translate3d(18px, -120px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes kb-water-glint {
+  0%,
+  100% {
+    opacity: 0.14;
+    transform: translateX(-8px);
+  }
+  50% {
+    opacity: 0.34;
+    transform: translateX(10px);
+  }
+}
+
+@keyframes kb-login-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes kb-feature-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes kb-feature-progress {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes kb-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  60% {
+    transform: translateX(-5px);
+  }
+  40%,
+  80% {
+    transform: translateX(5px);
+  }
+}
+
+@keyframes kb-check-pop {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.kb-photo-pan {
+  animation: kb-photo-pan 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+.kb-sun-veil {
+  animation: kb-sun-veil 12s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.kb-aurora-drift {
+  animation: kb-aurora-drift 11s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.kb-aurora-drift-slow {
+  animation: kb-aurora-drift-slow 15s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.kb-mote-rise {
+  animation: kb-mote-rise 8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.kb-water-glint {
+  animation: kb-water-glint 7s ease-in-out infinite;
+}
+
+.kb-login-rise {
+  animation: kb-login-rise 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.kb-feature-fade {
+  animation: kb-feature-fade 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kb-feature-progress {
+  transform-origin: left center;
+  animation: kb-feature-progress 5200ms linear forwards;
+}
+
+.kb-shake {
+  animation: kb-shake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.kb-check-pop {
+  animation: kb-check-pop 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.kb-btn-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.kb-btn-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.24) 50%,
+    transparent 80%
+  );
+  transform: translateX(-110%);
+  transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.kb-btn-sheen:hover:not(:disabled)::after {
+  transform: translateX(110%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

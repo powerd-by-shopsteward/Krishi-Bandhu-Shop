@@ -3,6 +3,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
+import { useListKeyboardNav } from '../lib/useListKeyboardNav.ts';
 import { SUPPLIER_CATEGORIES } from '../shared/constants.ts';
 import { formatRupees, todayStr } from '../shared/formatters.ts';
 import type { Supplier, SupplierWithTotals } from '../shared/types.ts';
@@ -235,6 +236,18 @@ export function SuppliersPage() {
     );
   }, [suppliers, search]);
 
+  const visibleItems = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  const openSupplier = useCallback((s: SupplierWithTotals) => {
+    window.location.hash = `#/supplier/${s.id}`;
+  }, []);
+  const { rowProps, isRowActive } = useListKeyboardNav({
+    items: visibleItems,
+    onOpen: openSupplier,
+    resetKey: search,
+    disabled: loading || modalOpen,
+    rowIdPrefix: 'sup-row',
+  });
+
   const kpis: [string, string | number][] = [
     ['Suppliers', summary.count],
     ['Total Purchase', formatRupees(summary.totalPurchase)],
@@ -298,7 +311,8 @@ export function SuppliersPage() {
       <Card>
         <Label>Search suppliers</Label>
         <Input
-          placeholder="Name, shop, phone, or category..."
+          data-kb-list-search="true"
+          placeholder="Name, shop, phone, or category... (press /)"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -334,13 +348,16 @@ export function SuppliersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {filtered.slice(0, visibleCount).map((s) => (
+                {visibleItems.map((s, idx) => (
                   <tr
                     key={s.id}
-                    onClick={() => {
-                      window.location.hash = `#/supplier/${s.id}`;
-                    }}
-                    className="hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60 transition-colors duration-150 cursor-pointer"
+                    {...rowProps(idx)}
+                    onClick={() => openSupplier(s)}
+                    className={`transition-colors duration-150 cursor-pointer ${
+                      isRowActive(idx)
+                        ? 'bg-emerald-50/90 dark:bg-emerald-950/60 ring-1 ring-inset ring-emerald-500/50'
+                        : 'hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60'
+                    }`}
                   >
                     <td className="px-4 py-3">
                       <div className="font-semibold text-emerald-700 dark:text-emerald-400">
@@ -400,13 +417,14 @@ export function SuppliersPage() {
       ) : (
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {filtered.slice(0, visibleCount).map((s) => (
+            {visibleItems.map((s, idx) => (
             <Card
               key={s.id}
-              onClick={() => {
-                window.location.hash = `#/supplier/${s.id}`;
-              }}
-              className="hover:border-emerald-600/50 dark:hover:border-emerald-500/50 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5 transition-all duration-150 cursor-pointer flex flex-col justify-between gap-4"
+              {...rowProps(idx)}
+              onClick={() => openSupplier(s)}
+              className={`hover:border-emerald-600/50 dark:hover:border-emerald-500/50 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5 transition-all duration-150 cursor-pointer flex flex-col justify-between gap-4 ${
+                isRowActive(idx) ? 'ring-2 ring-emerald-500/70 border-emerald-500/70 bg-emerald-50/70 dark:bg-emerald-950/40' : ''
+              }`}
             >
               <div>
                 <div className="flex items-start justify-between gap-2">

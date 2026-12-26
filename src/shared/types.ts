@@ -492,6 +492,8 @@ export interface AuthStatusResponse {
   configured: boolean;
   authenticated: boolean;
   user: { id: string; email: string } | null;
+  loginAt?: number | null;
+  expiresAt?: number | null;
   message?: string;
 }
 

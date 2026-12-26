@@ -1,7 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { api } from '../lib/api.ts';
-import { DEFAULT_SETTINGS } from '../shared/constants.ts';
+import { api, invalidateApiCache } from '../lib/api.ts';
+import {
+  DEFAULT_SETTINGS,
+  SESSION_LOGIN_AT_KEY,
+  SESSION_MAX_AGE_HOURS,
+  SESSION_MAX_AGE_MS,
+} from '../shared/constants.ts';
 import {
   clearThemeWave,
   drawThemeBurstSnapshot,
@@ -88,6 +93,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   });
   const [calcOpen, setCalcOpen] = useState(false);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
+  const expiringRef = useRef(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [confirmState, setConfirmState] = useState<
     (ConfirmOptions & { resolve: (ok: boolean) => void }) | null
@@ -252,6 +259,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const clearLocalSessionTimestamp = useCallback(() => {
+    try {
+      localStorage.removeItem(SESSION_LOGIN_AT_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const saveLocalSessionTimestamp = useCallback((loginAt: number) => {
+    try {
+      localStorage.setItem(SESSION_LOGIN_AT_KEY, String(loginAt));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const readLocalSessionTimestamp = useCallback((): number | null => {
+    try {
+      const raw = localStorage.getItem(SESSION_LOGIN_AT_KEY);
+      if (!raw) return null;
+      const ts = Number(raw);
+      return Number.isFinite(ts) && ts > 0 ? ts : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const refreshAuth = useCallback(async () => {
     setAuthLoading(true);
     try {
@@ -260,15 +294,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAuthenticated(status.authenticated);
       setUser(status.user);
       if (status.authenticated) {
+        const loginAt = status.loginAt ?? readLocalSessionTimestamp() ?? Date.now();
+        const expiresAt = status.expiresAt ?? loginAt + SESSION_MAX_AGE_MS;
+        saveLocalSessionTimestamp(loginAt);
+        setSessionExpiresAt(expiresAt);
+        if (Date.now() >= expiresAt) {
+          clearLocalSessionTimestamp();
+          invalidateApiCache();
+          await api.post('/api/auth/logout').catch(() => {});
+          setAuthenticated(false);
+          setUser(null);
+          setSessionExpiresAt(null);
+          toast(
+            `Session expired after ${SESSION_MAX_AGE_HOURS} hours. Please sign in again.`,
+            'info'
+          );
+          return;
+        }
         await refreshSettings();
+      } else {
+        clearLocalSessionTimestamp();
+        setSessionExpiresAt(null);
       }
     } catch {
+      clearLocalSessionTimestamp();
+      setSessionExpiresAt(null);
       setAuthenticated(false);
       setUser(null);
     } finally {
       setAuthLoading(false);
     }
-  }, [refreshSettings]);
+  }, [clearLocalSessionTimestamp, readLocalSessionTimestamp, refreshSettings, saveLocalSessionTimestamp, toast]);
 
   useEffect(() => {
     void refreshAuth();
@@ -276,28 +332,108 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(
     async (email: string, password: string) => {
-      const res = await api.post<{ user: { id: string; email: string } }>('/api/auth/login', {
+      const res = await api.post<{
+        user: { id: string; email: string };
+        loginAt?: number;
+        expiresAt?: number;
+      }>('/api/auth/login', {
         email,
         password,
       });
+      const loginAt = res.loginAt ?? Date.now();
+      const expiresAt = res.expiresAt ?? loginAt + SESSION_MAX_AGE_MS;
+      saveLocalSessionTimestamp(loginAt);
+      setSessionExpiresAt(expiresAt);
+      expiringRef.current = false;
       setConfigured(true);
       setAuthenticated(true);
       setUser(res.user);
       await refreshSettings();
     },
-    [refreshSettings]
+    [refreshSettings, saveLocalSessionTimestamp]
   );
 
-  const logout = useCallback(async () => {
-    try {
-      await api.post('/api/auth/logout');
-    } catch {
-      // ignore
+  const logout = useCallback(
+    async (reason?: 'manual' | 'expired') => {
+      clearLocalSessionTimestamp();
+      invalidateApiCache();
+      setSessionExpiresAt(null);
+      try {
+        await api.post('/api/auth/logout');
+      } catch {
+        // ignore
+      }
+      setAuthenticated(false);
+      setUser(null);
+      window.location.hash = '#/';
+      if (reason === 'expired') {
+        toast(
+          `Session expired after ${SESSION_MAX_AGE_HOURS} hours. Please sign in again.`,
+          'info'
+        );
+      }
+    },
+    [clearLocalSessionTimestamp, toast]
+  );
+
+  // Enforce strict 72-hour auto-logout from last login across active tabs, sleep/wake, and 401 responses
+  useEffect(() => {
+    if (!authenticated || !sessionExpiresAt) return;
+
+    const triggerExpiredLogout = () => {
+      if (expiringRef.current) return;
+      expiringRef.current = true;
+      void logout('expired').finally(() => {
+        expiringRef.current = false;
+      });
+    };
+
+    const checkExpiry = () => {
+      const storedLoginAt = readLocalSessionTimestamp();
+      const effectiveExpiresAt = storedLoginAt
+        ? Math.min(sessionExpiresAt, storedLoginAt + SESSION_MAX_AGE_MS)
+        : sessionExpiresAt;
+      if (Date.now() >= effectiveExpiresAt) {
+        triggerExpiredLogout();
+      }
+    };
+
+    const remainingMs = sessionExpiresAt - Date.now();
+    if (remainingMs <= 0) {
+      triggerExpiredLogout();
+      return;
     }
-    setAuthenticated(false);
-    setUser(null);
-    window.location.hash = '#/';
-  }, []);
+
+    const timer = window.setTimeout(checkExpiry, remainingMs);
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') checkExpiry();
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SESSION_LOGIN_AT_KEY && e.newValue === null) {
+        invalidateApiCache();
+        setSessionExpiresAt(null);
+        setAuthenticated(false);
+        setUser(null);
+        window.location.hash = '#/';
+      }
+    };
+    const onSessionExpired = () => {
+      triggerExpiredLogout();
+    };
+
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('kb:session-expired', onSessionExpired);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('kb:session-expired', onSessionExpired);
+    };
+  }, [authenticated, logout, readLocalSessionTimestamp, sessionExpiresAt]);
 
   return (
     <AppContext.Provider

@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
+import { useListKeyboardNav } from '../lib/useListKeyboardNav.ts';
 import { fmtDate, formatRupees, todayStr } from '../shared/formatters.ts';
 import type { Customer } from '../shared/types.ts';
 import {
@@ -232,6 +233,18 @@ export function CustomersPage() {
     return list;
   }, [customers, search, sortBy, filter]);
 
+  const visibleItems = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  const openCustomer = useCallback((c: Customer) => {
+    window.location.hash = `#/customer/${c.id}`;
+  }, []);
+  const { rowProps, isRowActive } = useListKeyboardNav({
+    items: visibleItems,
+    onOpen: openCustomer,
+    resetKey: `${search}|${sortBy}|${filter}`,
+    disabled: loading || modalOpen,
+    rowIdPrefix: 'cust-row',
+  });
+
   async function handleDelete(c: Customer) {
     const ok = await confirmAction({
       title: 'Confirm delete',
@@ -300,7 +313,12 @@ export function CustomersPage() {
       <Card className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="sm:col-span-1">
           <Label>Search</Label>
-          <Input placeholder="Name, phone, or Farmer ID..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Input
+            data-kb-list-search="true"
+            placeholder="Name, phone, or Farmer ID... (press /)"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         </div>
         <div>
           <Label>Sort</Label>
@@ -347,13 +365,14 @@ export function CustomersPage() {
       ) : viewMode === 'grid' ? (
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-            {filtered.slice(0, visibleCount).map((c) => (
+            {visibleItems.map((c, idx) => (
             <Card
               key={c.id}
-              onClick={() => {
-                window.location.hash = `#/customer/${c.id}`;
-              }}
-              className="flex flex-col justify-between gap-3 cursor-pointer transition-all duration-150 hover:border-emerald-600/45 dark:hover:border-emerald-500/40 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5"
+              {...rowProps(idx)}
+              onClick={() => openCustomer(c)}
+              className={`flex flex-col justify-between gap-3 cursor-pointer transition-all duration-150 hover:border-emerald-600/45 dark:hover:border-emerald-500/40 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5 ${
+                isRowActive(idx) ? 'ring-2 ring-emerald-500/70 border-emerald-500/70 bg-emerald-50/70 dark:bg-emerald-950/40' : ''
+              }`}
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
@@ -438,13 +457,16 @@ export function CustomersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {filtered.slice(0, visibleCount).map((c) => (
+                {visibleItems.map((c, idx) => (
                   <tr
                     key={c.id}
-                    onClick={() => {
-                      window.location.hash = `#/customer/${c.id}`;
-                    }}
-                    className="hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60 transition-colors duration-150 cursor-pointer"
+                    {...rowProps(idx)}
+                    onClick={() => openCustomer(c)}
+                    className={`transition-colors duration-150 cursor-pointer ${
+                      isRowActive(idx)
+                        ? 'bg-emerald-50/90 dark:bg-emerald-950/60 ring-1 ring-inset ring-emerald-500/50'
+                        : 'hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60'
+                    }`}
                   >
                     <td className="px-4 py-3 font-medium">
                       <a

@@ -128,6 +128,23 @@ export function InvoiceViewPage({
     }
   }, [loading, invoice, autoPrint, handlePrint58mm]);
 
+  useEffect(() => {
+    if (!invoice || editingNo) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        handlePrint58mm();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [invoice, editingNo, handlePrint58mm]);
+
   async function handleCopyText() {
     if (!invoice) return;
     try {

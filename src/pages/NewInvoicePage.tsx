@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Printer, Save, Trash2 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
@@ -16,7 +16,7 @@ import {
   PageHeader,
   Select,
 } from '../components/ui/Primitives.tsx';
-import { SearchSelect, type SearchSelectOption } from '../components/ui/SearchSelect.tsx';
+import { SearchSelect, type SearchSelectHandle, type SearchSelectOption } from '../components/ui/SearchSelect.tsx';
 import { CustomerFormModal } from './CustomersPage.tsx';
 
 interface DraftLine {
@@ -71,6 +71,19 @@ export function NewInvoicePage() {
   });
   const [saving, setSaving] = useState(false);
 
+  const customerRef = useRef<SearchSelectHandle>(null);
+  const productRef = useRef<SearchSelectHandle>(null);
+  const discountRef = useRef<HTMLInputElement>(null);
+  const paidRef = useRef<HTMLInputElement>(null);
+  const notesRef = useRef<HTMLInputElement>(null);
+  const unitRefs = useRef<Map<string, HTMLSelectElement>>(new Map());
+  const qtyRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const priceRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const pendingFocusKeyRef = useRef<string | null>(null);
+  const didInitialFocusRef = useRef(false);
+  const saveFnRef = useRef<(autoPrint: boolean) => void>(() => {});
+  const markFullPaidRef = useRef<() => void>(() => {});
+
   const loadLookups = useCallback(async () => {
     setLoading(true);
     try {
@@ -90,6 +103,67 @@ export function NewInvoicePage() {
   useEffect(() => {
     void loadLookups();
   }, [loadLookups]);
+
+  // Auto-focus Customer picker once loaded so billing starts immediately on the keyboard
+  useEffect(() => {
+    if (!loading && !didInitialFocusRef.current) {
+      didInitialFocusRef.current = true;
+      requestAnimationFrame(() => customerRef.current?.open());
+    }
+  }, [loading]);
+
+  // Jump focus to newly added row's Unit (if dual) or Qty input
+  useEffect(() => {
+    const key = pendingFocusKeyRef.current;
+    if (!key) return;
+    const line = lines.find((l) => l.key === key);
+    if (!line) return;
+    pendingFocusKeyRef.current = null;
+    requestAnimationFrame(() => {
+      if (line.dual && line.base_unit && line.pack_unit) {
+        unitRefs.current.get(key)?.focus();
+      } else {
+        const qtyEl = qtyRefs.current.get(key);
+        qtyEl?.focus();
+        qtyEl?.select();
+      }
+    });
+  }, [lines]);
+
+  // Fast billing F-keys & Ctrl+Enter shortcuts
+  useEffect(() => {
+    if (loading) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) return;
+
+      if (e.key === 'F2') {
+        e.preventDefault();
+        productRef.current?.open();
+      } else if (e.key === 'F4') {
+        e.preventDefault();
+        customerRef.current?.open();
+      } else if (e.key === 'F6') {
+        e.preventDefault();
+        discountRef.current?.focus();
+        discountRef.current?.select();
+      } else if (e.key === 'F7') {
+        e.preventDefault();
+        paidRef.current?.focus();
+        paidRef.current?.select();
+      } else if (e.key === 'F8') {
+        e.preventDefault();
+        markFullPaidRef.current();
+      } else if (e.key === 'F9' || ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 'Enter')) {
+        e.preventDefault();
+        saveFnRef.current(false);
+      } else if (e.key === 'F10' || ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'Enter')) {
+        e.preventDefault();
+        saveFnRef.current(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [loading]);
 
   // All invoice math is calculated on the backend via /api/invoices/preview
   useEffect(() => {
@@ -165,10 +239,12 @@ export function NewInvoicePage() {
         : Number(p.price_base || 0)
       : Number(p.price || 0);
 
+    const newKey = `${p.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    pendingFocusKeyRef.current = newKey;
     setLines((prev) => [
       ...prev,
       {
-        key: `${p.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        key: newKey,
         product_id: p.id,
         product_name: p.name,
         dual: p.dual,
@@ -190,12 +266,16 @@ export function NewInvoicePage() {
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   }
 
-  function removeLine(key: string) {
+  function removeLine(key: string, refocusProduct = false) {
     setLines((prev) => prev.filter((l) => l.key !== key));
+    if (refocusProduct) {
+      requestAnimationFrame(() => productRef.current?.open());
+    }
   }
 
-  async function saveInvoice(e: React.FormEvent, autoPrint = false) {
-    e.preventDefault();
+  async function saveInvoice(e?: React.FormEvent, autoPrint = false) {
+    e?.preventDefault();
+    if (saving) return;
     if (lines.length === 0) {
       toast('Add at least one item to the invoice', 'error');
       return;
@@ -250,6 +330,14 @@ export function NewInvoicePage() {
     }
   }
 
+  saveFnRef.current = (autoPrint: boolean) => {
+    void saveInvoice(undefined, autoPrint);
+  };
+  markFullPaidRef.current = () => {
+    setPaidNow(String(preview.total));
+    toast(`Full paid set: ${formatRupees(preview.total)}`, 'info');
+  };
+
   if (loading) return <LoadingState label="Preparing invoice builder..." />;
 
   return (
@@ -273,13 +361,21 @@ export function NewInvoicePage() {
 
       <Card className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div>
-          <Label>Customer (leave empty for Walk-in)</Label>
+          <Label>
+            Customer (leave empty for Walk-in){' '}
+            <kbd className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-neutral-800 text-slate-500 dark:text-neutral-400 border border-slate-200 dark:border-neutral-700">
+              F4
+            </kbd>
+          </Label>
           <SearchSelect
+            ref={customerRef}
             items={customerOptions}
             value={customerId}
             placeholder="Search customer by name or phone..."
             allowAddLabel="Add new customer"
             onSelect={(opt) => setCustomerId(opt?.id || '')}
+            onPicked={() => requestAnimationFrame(() => productRef.current?.open())}
+            onEnterSkip={() => productRef.current?.open()}
             onAdd={() => setCustomerModalOpen(true)}
           />
         </div>
@@ -294,13 +390,28 @@ export function NewInvoicePage() {
       <Card className="flex flex-col gap-3">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div className="flex-1">
-            <Label>Add product</Label>
+            <Label>
+              Add product{' '}
+              <kbd className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-neutral-800 text-slate-500 dark:text-neutral-400 border border-slate-200 dark:border-neutral-700">
+                F2
+              </kbd>
+              <span className="ml-2 text-[11px] font-normal text-slate-400 dark:text-neutral-500 hidden sm:inline">
+                Enter: Product → Qty → Price → next Product
+              </span>
+            </Label>
             <SearchSelect
+              ref={productRef}
               items={productOptions}
               value={productPickerVal}
               placeholder="Search product to add..."
               clearOnSelect
               onSelect={addProduct}
+              onEnterSkip={() => {
+                if (lines.length > 0) {
+                  paidRef.current?.focus();
+                  paidRef.current?.select();
+                }
+              }}
             />
           </div>
         </div>
@@ -336,12 +447,27 @@ export function NewInvoicePage() {
                     <td className="px-3 py-2.5">
                       {line.dual && line.base_unit && line.pack_unit ? (
                         <Select
+                          ref={(el) => {
+                            if (el) unitRefs.current.set(line.key, el);
+                            else unitRefs.current.delete(line.key);
+                          }}
                           value={line.unit}
                           onChange={(e) => {
                             const nextUnit = e.target.value;
                             const nextPrice =
                               nextUnit === line.pack_unit ? line.price_pack : line.price_base;
                             updateLine(line.key, { unit: nextUnit, price: nextPrice });
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const qtyEl = qtyRefs.current.get(line.key);
+                              qtyEl?.focus();
+                              qtyEl?.select();
+                            } else if (e.altKey && e.key === 'Backspace') {
+                              e.preventDefault();
+                              removeLine(line.key, true);
+                            }
                           }}
                         >
                           <option value={line.base_unit}>{line.base_unit}</option>
@@ -355,24 +481,54 @@ export function NewInvoicePage() {
                     </td>
                     <td className="px-3 py-2.5">
                       <Input
+                        ref={(el) => {
+                          if (el) qtyRefs.current.set(line.key, el);
+                          else qtyRefs.current.delete(line.key);
+                        }}
                         type="number"
                         step="any"
                         min="0.0001"
                         required
                         className="text-right font-mono tabular-nums"
                         value={line.qty}
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) => updateLine(line.key, { qty: Number(e.target.value) })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const priceEl = priceRefs.current.get(line.key);
+                            priceEl?.focus();
+                            priceEl?.select();
+                          } else if (e.altKey && e.key === 'Backspace') {
+                            e.preventDefault();
+                            removeLine(line.key, true);
+                          }
+                        }}
                       />
                     </td>
                     <td className="px-3 py-2.5">
                       <Input
+                        ref={(el) => {
+                          if (el) priceRefs.current.set(line.key, el);
+                          else priceRefs.current.delete(line.key);
+                        }}
                         type="number"
                         step="any"
                         min="0"
                         required
                         className="text-right font-mono tabular-nums"
                         value={line.price}
+                        onFocus={(e) => e.currentTarget.select()}
                         onChange={(e) => updateLine(line.key, { price: Number(e.target.value) })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            productRef.current?.open();
+                          } else if (e.altKey && e.key === 'Backspace') {
+                            e.preventDefault();
+                            removeLine(line.key, true);
+                          }
+                        }}
                       />
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
@@ -383,6 +539,7 @@ export function NewInvoicePage() {
                         type="button"
                         onClick={() => removeLine(line.key)}
                         aria-label="Remove item"
+                        title="Remove item (Alt+Backspace)"
                         className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -401,32 +558,67 @@ export function NewInvoicePage() {
           <div>
             <Label>Notes (optional)</Label>
             <Input
+              ref={notesRef}
               placeholder="Delivery note, payment remark..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  discountRef.current?.focus();
+                  discountRef.current?.select();
+                }
+              }}
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label>Discount (₹)</Label>
+              <Label>
+                Discount (₹){' '}
+                <kbd className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-neutral-800 text-slate-500 dark:text-neutral-400 border border-slate-200 dark:border-neutral-700">
+                  F6
+                </kbd>
+              </Label>
               <Input
+                ref={discountRef}
                 type="number"
                 step="0.01"
                 min="0"
                 className="font-mono tabular-nums"
                 value={discount}
+                onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => setDiscount(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    paidRef.current?.focus();
+                    paidRef.current?.select();
+                  }
+                }}
               />
             </div>
             <div>
-              <Label>Paid Now (₹)</Label>
+              <Label>
+                Paid Now (₹){' '}
+                <kbd className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-neutral-800 text-slate-500 dark:text-neutral-400 border border-slate-200 dark:border-neutral-700">
+                  F7
+                </kbd>
+              </Label>
               <Input
+                ref={paidRef}
                 type="number"
                 step="0.01"
                 min="0"
                 className="font-mono tabular-nums"
                 value={paidNow}
+                onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => setPaidNow(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    paidRef.current?.blur();
+                  }
+                }}
               />
             </div>
           </div>
@@ -436,7 +628,7 @@ export function NewInvoicePage() {
               variant="secondary"
               onClick={() => setPaidNow(String(preview.total))}
             >
-              Mark Full Paid
+              Mark Full Paid <span className="text-[10px] font-mono opacity-70 ml-1">F8</span>
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setPaidNow('0')}>
               Full Due
@@ -472,6 +664,7 @@ export function NewInvoicePage() {
             <Button type="submit" disabled={saving || lines.length === 0} className="flex-1">
               <Save className="w-4 h-4" />
               {saving ? 'Saving...' : 'Save Invoice'}
+              <span className="text-[10px] font-mono opacity-75 ml-1">F9</span>
             </Button>
             <Button
               variant="secondary"
@@ -481,6 +674,7 @@ export function NewInvoicePage() {
             >
               <Printer className="w-4 h-4" />
               Save & Print
+              <span className="text-[10px] font-mono opacity-70 ml-1">F10</span>
             </Button>
           </div>
         </Card>

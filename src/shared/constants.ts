@@ -1,5 +1,9 @@
 import type { LangCode, ShopSettings } from './types.ts';
 
+export const SESSION_MAX_AGE_HOURS = 72;
+export const SESSION_MAX_AGE_MS = SESSION_MAX_AGE_HOURS * 60 * 60 * 1000;
+export const SESSION_LOGIN_AT_KEY = 'kb_last_login_at';
+
 export const BASE_UNITS = ['kg', 'gram', 'ton', 'quintal', 'ml', 'lit', 'piece'] as const;
 
 export const PACK_UNITS = [

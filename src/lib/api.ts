@@ -50,6 +50,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       return data;
     } catch (err) {
       if (err instanceof DirectApiError) {
+        if (err.status === 401 && !path.startsWith('/api/auth/')) {
+          window.dispatchEvent(
+            new CustomEvent('kb:session-expired', { detail: { code: err.code } })
+          );
+        }
         throw new ApiError(err.message, err.status, err.code);
       }
       throw err;
@@ -77,6 +82,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+      window.dispatchEvent(
+        new CustomEvent('kb:session-expired', { detail: { code: data?.code } })
+      );
+    }
     throw new ApiError(data?.error || `Request failed (${res.status})`, res.status, data?.code);
   }
 

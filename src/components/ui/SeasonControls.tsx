@@ -72,14 +72,27 @@ export function HeaderSeasonSwitcher() {
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const onToggle = () => setOpen((o) => !o);
+    window.addEventListener('kb:toggle-season', onToggle);
+    return () => window.removeEventListener('kb:toggle-season', onToggle);
+  }, []);
+
+  useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   const dotClass = !seasonsConfigured

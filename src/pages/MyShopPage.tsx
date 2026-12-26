@@ -7,6 +7,7 @@ import {
   FileDown,
   FileJson,
   ImagePlus,
+  Keyboard,
   Lightbulb,
   Loader2,
   Store,
@@ -643,6 +644,36 @@ export function MyShopPage() {
           </button>
         }
       />
+
+      {/* Keyboard Shortcuts indicator & quick trigger */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-emerald-50/75 dark:bg-emerald-950/35 border border-emerald-200/80 dark:border-emerald-800/45">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 border border-emerald-200/70 dark:border-emerald-700/40 flex items-center justify-center shrink-0">
+            <Keyboard className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs sm:text-[13px] font-medium text-slate-800 dark:text-neutral-100 leading-snug">
+              <kbd className="inline-flex items-center justify-center min-w-[1.35rem] h-5 px-1.5 mr-1 rounded bg-white dark:bg-[#0f1813] border border-emerald-300/90 dark:border-emerald-600/60 font-mono text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 shadow-[0_1px_0_rgba(16,185,129,0.2)]">
+                ?
+              </kbd>
+              {' — Show a clean Keyboard Shortcuts Cheat Sheet popup anytime'}
+            </p>
+            <p className="text-[11px] text-slate-600 dark:text-neutral-400 mt-0.5 leading-snug">
+              Full Shop Mode is active: use keyboard shortcuts across billing, navigation, and lists while keeping full mouse control.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent('kb:open-shortcuts'))}
+          className="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg bg-white dark:bg-[#132019] border border-emerald-300/80 dark:border-emerald-700/55 hover:border-emerald-500 dark:hover:border-emerald-400 text-xs font-medium text-emerald-800 dark:text-emerald-300 transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
+        >
+          <span>View Shortcuts</span>
+          <kbd className="inline-flex items-center justify-center min-w-[1.15rem] h-4 px-1 rounded bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-700/50 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+            ?
+          </kbd>
+        </button>
+      </div>
 
       {/* Smart setup suggestions (only shown when real fields are missing) */}
       {setupSuggestions.length > 0 && (

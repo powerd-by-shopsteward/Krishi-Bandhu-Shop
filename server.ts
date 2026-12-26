@@ -67,7 +67,7 @@ import {
   updateInvoiceNumber,
 } from './server/seasonsDb.ts';
 import { filterBySeason } from './src/shared/seasons.ts';
-import { DEFAULT_SETTINGS } from './src/shared/constants.ts';
+import { DEFAULT_SETTINGS, SESSION_MAX_AGE_MS } from './src/shared/constants.ts';
 import { isFutureDate, todayStr } from './src/shared/formatters.ts';
 import type {
   BatchAllocation,
@@ -93,6 +93,7 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const AUTH_COOKIE = 'kb_access_token';
 const REFRESH_COOKIE = 'kb_refresh_token';
+const LOGIN_AT_COOKIE = 'kb_login_at';
 
 interface AuthedRequest extends Request {
   accessToken?: string;
@@ -100,30 +101,57 @@ interface AuthedRequest extends Request {
   authUser?: { id: string; email: string };
 }
 
-function setAuthCookies(res: Response, accessToken: string, refreshToken?: string) {
-  const opts = {
+function getCookieOpts() {
+  return {
     httpOnly: true,
     secure: true,
     sameSite: 'none' as const,
     partitioned: true,
     path: '/',
   };
-  res.cookie(AUTH_COOKIE, accessToken, { ...opts, maxAge: 1000 * 60 * 60 });
+}
+
+function getActiveLoginAt(req: Request): number | null {
+  const raw = req.cookies?.[LOGIN_AT_COOKIE];
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const loginAt = Number(raw);
+  if (!Number.isFinite(loginAt) || loginAt <= 0) return null;
+  if (Date.now() - loginAt >= SESSION_MAX_AGE_MS) return null;
+  return loginAt;
+}
+
+function setAuthCookies(
+  res: Response,
+  accessToken: string,
+  refreshToken: string | undefined,
+  loginAt: number,
+  setLoginAtCookie = false
+) {
+  const opts = getCookieOpts();
+  const remainingMs = Math.max(0, loginAt + SESSION_MAX_AGE_MS - Date.now());
+  res.cookie(AUTH_COOKIE, accessToken, {
+    ...opts,
+    maxAge: Math.min(1000 * 60 * 60, remainingMs),
+  });
   if (refreshToken) {
-    res.cookie(REFRESH_COOKIE, refreshToken, { ...opts, maxAge: 1000 * 60 * 60 * 24 * 30 });
+    res.cookie(REFRESH_COOKIE, refreshToken, {
+      ...opts,
+      maxAge: remainingMs,
+    });
+  }
+  if (setLoginAtCookie) {
+    res.cookie(LOGIN_AT_COOKIE, String(loginAt), {
+      ...opts,
+      maxAge: remainingMs,
+    });
   }
 }
 
 function clearAuthCookies(res: Response) {
-  const opts = {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'none' as const,
-    partitioned: true,
-    path: '/',
-  };
+  const opts = getCookieOpts();
   res.clearCookie(AUTH_COOKIE, opts);
   res.clearCookie(REFRESH_COOKIE, opts);
+  res.clearCookie(LOGIN_AT_COOKIE, opts);
 }
 
 function extractToken(req: Request): string | null {
@@ -166,11 +194,22 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     return;
   }
 
+  const hasBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
   let token = extractToken(req);
   const refreshToken = typeof req.cookies?.[REFRESH_COOKIE] === 'string' ? req.cookies[REFRESH_COOKIE] : null;
+  const loginAt = hasBearer ? Date.now() : getActiveLoginAt(req);
 
   if (!token && !refreshToken) {
     res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+
+  if (!hasBearer && !loginAt) {
+    clearAuthCookies(res);
+    res.status(401).json({
+      error: 'Session expired after 72 hours. Please sign in again.',
+      code: 'SESSION_EXPIRED',
+    });
     return;
   }
 
@@ -187,11 +226,11 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
       }
     }
 
-    if (refreshToken) {
+    if (refreshToken && loginAt) {
       const { data, error } = await anon.auth.refreshSession({ refresh_token: refreshToken });
       if (!error && data.session && data.user) {
         token = data.session.access_token;
-        setAuthCookies(res, token, data.session.refresh_token);
+        setAuthCookies(res, token, data.session.refresh_token, loginAt);
         req.accessToken = token;
         req.sb = createAuthedClient(token);
         req.authUser = { id: data.user.id, email: data.user.email || '' };
@@ -499,9 +538,17 @@ app.get('/api/auth/status', async (req, res) => {
     return;
   }
 
+  const hasBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
   const token = extractToken(req);
   const refreshToken = typeof req.cookies?.[REFRESH_COOKIE] === 'string' ? req.cookies[REFRESH_COOKIE] : null;
   if (!token && !refreshToken) {
+    res.json({ configured: true, authenticated: false, user: null });
+    return;
+  }
+
+  const loginAt = hasBearer ? Date.now() : getActiveLoginAt(req);
+  if (!hasBearer && !loginAt) {
+    clearAuthCookies(res);
     res.json({ configured: true, authenticated: false, user: null });
     return;
   }
@@ -515,18 +562,22 @@ app.get('/api/auth/status', async (req, res) => {
           configured: true,
           authenticated: true,
           user: { id: data.user.id, email: data.user.email || '' },
+          loginAt: hasBearer ? null : loginAt,
+          expiresAt: hasBearer || !loginAt ? null : loginAt + SESSION_MAX_AGE_MS,
         });
         return;
       }
     }
-    if (refreshToken) {
+    if (refreshToken && loginAt) {
       const { data, error } = await anon.auth.refreshSession({ refresh_token: refreshToken });
       if (!error && data.session && data.user) {
-        setAuthCookies(res, data.session.access_token, data.session.refresh_token);
+        setAuthCookies(res, data.session.access_token, data.session.refresh_token, loginAt);
         res.json({
           configured: true,
           authenticated: true,
           user: { id: data.user.id, email: data.user.email || '' },
+          loginAt,
+          expiresAt: loginAt + SESSION_MAX_AGE_MS,
         });
         return;
       }
@@ -562,9 +613,12 @@ app.post('/api/auth/login', async (req, res) => {
       res.status(401).json({ error: error?.message || 'Invalid email or password' });
       return;
     }
-    setAuthCookies(res, data.session.access_token, data.session.refresh_token);
+    const loginAt = Date.now();
+    setAuthCookies(res, data.session.access_token, data.session.refresh_token, loginAt, true);
     res.json({
       user: { id: data.user.id, email: data.user.email || '' },
+      loginAt,
+      expiresAt: loginAt + SESSION_MAX_AGE_MS,
     });
   } catch (err) {
     handleError(res, err);

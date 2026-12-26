@@ -3,6 +3,7 @@ import { History, Plus } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
+import { useListKeyboardNav } from '../lib/useListKeyboardNav.ts';
 import { BASE_UNITS, PACK_UNITS, PRODUCT_CATEGORIES } from '../shared/constants.ts';
 import { fmtDate, formatNum, formatRupees } from '../shared/formatters.ts';
 import type { ProductBatch, ProductWithComputed } from '../shared/types.ts';
@@ -299,6 +300,15 @@ export function ProductsPage({ initialSearch = '' }: { initialSearch?: string })
     return arr;
   }, [products, search, catFilter, sortBy, stockFilter]);
 
+  const visibleItems = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  const { rowProps, isRowActive } = useListKeyboardNav({
+    items: visibleItems,
+    onOpen: (p) => openForm(p),
+    resetKey: `${search}|${catFilter}|${sortBy}|${stockFilter}`,
+    disabled: loading || formOpen || Boolean(restockTarget) || Boolean(historyTarget),
+    rowIdPrefix: 'prod-row',
+  });
+
   const allSingleUnits = useMemo(
     () => [...new Set([...BASE_UNITS, ...PACK_UNITS])],
     []
@@ -364,7 +374,8 @@ export function ProductsPage({ initialSearch = '' }: { initialSearch?: string })
         <div>
           <Label>Search</Label>
           <Input
-            placeholder="Name, pack size, category..."
+            data-kb-list-search="true"
+            placeholder="Name, pack size, category... (press /)"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -428,10 +439,16 @@ export function ProductsPage({ initialSearch = '' }: { initialSearch?: string })
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {filtered.slice(0, visibleCount).map((p) => (
+                {visibleItems.map((p, idx) => (
                   <tr
                     key={p.id}
-                    className="hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60 transition-colors duration-150"
+                    {...rowProps(idx)}
+                    onClick={() => openForm(p)}
+                    className={`transition-colors duration-150 cursor-pointer ${
+                      isRowActive(idx)
+                        ? 'bg-emerald-50/90 dark:bg-emerald-950/60 ring-1 ring-inset ring-emerald-500/50'
+                        : 'hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60'
+                    }`}
                   >
                     <td className="px-4 py-3">
                       <div className="font-semibold text-slate-900 dark:text-slate-100 leading-snug">
@@ -528,10 +545,13 @@ export function ProductsPage({ initialSearch = '' }: { initialSearch?: string })
       ) : (
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-            {filtered.slice(0, visibleCount).map((p) => (
+            {visibleItems.map((p, idx) => (
             <Card
               key={p.id}
-              className="flex flex-col justify-between gap-3 transition-all duration-150 hover:border-emerald-600/45 dark:hover:border-emerald-500/40 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5"
+              {...rowProps(idx)}
+              className={`flex flex-col justify-between gap-3 transition-all duration-150 hover:border-emerald-600/45 dark:hover:border-emerald-500/40 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5 ${
+                isRowActive(idx) ? 'ring-2 ring-emerald-500/70 border-emerald-500/70 bg-emerald-50/70 dark:bg-emerald-950/40' : ''
+              }`}
             >
               <div>
                 <div className="flex items-start justify-between gap-2">

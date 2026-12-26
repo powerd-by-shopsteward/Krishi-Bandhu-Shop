@@ -56,7 +56,11 @@ import {
   supplierPaymentSchema,
   supplierSchema,
 } from '../../server/validation.ts';
-import { DEFAULT_SETTINGS } from '../shared/constants.ts';
+import {
+  DEFAULT_SETTINGS,
+  SESSION_LOGIN_AT_KEY,
+  SESSION_MAX_AGE_MS,
+} from '../shared/constants.ts';
 import { isFutureDate, todayStr } from '../shared/formatters.ts';
 import type {
   BatchAllocation,
@@ -696,11 +700,49 @@ async function persistItemizedPurchaseLines(
   };
 }
 
+function getActiveDirectLoginAt(): number | null {
+  try {
+    const raw = localStorage.getItem(SESSION_LOGIN_AT_KEY);
+    if (!raw) return null;
+    const loginAt = Number(raw);
+    if (!Number.isFinite(loginAt) || loginAt <= 0) return null;
+    if (Date.now() - loginAt >= SESSION_MAX_AGE_MS) return null;
+    return loginAt;
+  } catch {
+    return null;
+  }
+}
+
+function setDirectLoginAt(loginAt: number): void {
+  try {
+    localStorage.setItem(SESSION_LOGIN_AT_KEY, String(loginAt));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearDirectLoginAt(): void {
+  try {
+    localStorage.removeItem(SESSION_LOGIN_AT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
 async function requireAuthedClient(): Promise<SupabaseClient> {
   const sb = getClient();
   const { data, error } = await sb.auth.getSession();
   if (error || !data.session) {
     throw new DirectApiError('Authentication required', 401);
+  }
+  if (!getActiveDirectLoginAt()) {
+    clearDirectLoginAt();
+    await sb.auth.signOut().catch(() => {});
+    throw new DirectApiError(
+      'Session expired after 72 hours. Please sign in again.',
+      401,
+      'SESSION_EXPIRED'
+    );
   }
   return sb;
 }
@@ -746,10 +788,30 @@ export async function directRequest<T>(
       const sb = getClient();
       const { data } = await sb.auth.getSession();
       const user = data.session?.user;
+      if (!user) {
+        clearDirectLoginAt();
+        return {
+          configured: true,
+          authenticated: false,
+          user: null,
+        } as unknown as T;
+      }
+      const loginAt = getActiveDirectLoginAt();
+      if (!loginAt) {
+        clearDirectLoginAt();
+        await sb.auth.signOut().catch(() => {});
+        return {
+          configured: true,
+          authenticated: false,
+          user: null,
+        } as unknown as T;
+      }
       return {
         configured: true,
-        authenticated: Boolean(user),
-        user: user ? { id: user.id, email: user.email || '' } : null,
+        authenticated: true,
+        user: { id: user.id, email: user.email || '' },
+        loginAt,
+        expiresAt: loginAt + SESSION_MAX_AGE_MS,
       } as unknown as T;
     }
     if (upperMethod === 'POST' && pathname === '/api/auth/login') {
@@ -763,9 +825,16 @@ export async function directRequest<T>(
       if (error || !data.session || !data.user) {
         throw new DirectApiError(error?.message || 'Invalid email or password', 401);
       }
-      return { user: { id: data.user.id, email: data.user.email || '' } } as unknown as T;
+      const loginAt = Date.now();
+      setDirectLoginAt(loginAt);
+      return {
+        user: { id: data.user.id, email: data.user.email || '' },
+        loginAt,
+        expiresAt: loginAt + SESSION_MAX_AGE_MS,
+      } as unknown as T;
     }
     if (upperMethod === 'POST' && pathname === '/api/auth/logout') {
+      clearDirectLoginAt();
       if (isBrowserSupabaseConfigured()) {
         await getClient().auth.signOut();
       }

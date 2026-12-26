@@ -3,6 +3,7 @@ import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
+import { useListKeyboardNav } from '../lib/useListKeyboardNav.ts';
 import { fmtDate, formatRupees } from '../shared/formatters.ts';
 import type { SupplierInvoice } from '../shared/types.ts';
 import {
@@ -80,6 +81,18 @@ export function PurchasesPage() {
     return list;
   }, [bills, search, sortBy]);
 
+  const visibleItems = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  const openSupplierBill = useCallback((b: PurchaseRow) => {
+    window.location.hash = `#/supplier/${b.supplier_id}`;
+  }, []);
+  const { rowProps, isRowActive } = useListKeyboardNav({
+    items: visibleItems,
+    onOpen: openSupplierBill,
+    resetKey: `${search}|${sortBy}|${selectedSeason}`,
+    disabled: loading,
+    rowIdPrefix: 'pur-row',
+  });
+
   async function handleDelete(b: PurchaseRow) {
     const ok = await confirmAction({
       title: 'Delete purchase bill',
@@ -154,7 +167,12 @@ export function PurchasesPage() {
       <Card className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <Label>Search</Label>
-          <Input placeholder="Bill # or supplier..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          <Input
+            data-kb-list-search="true"
+            placeholder="Bill # or supplier... (press /)"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         </div>
         <div>
           <Label>Sort</Label>
@@ -185,13 +203,14 @@ export function PurchasesPage() {
       ) : viewMode === 'grid' ? (
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-            {filtered.slice(0, visibleCount).map((b) => (
+            {visibleItems.map((b, idx) => (
             <Card
               key={b.id}
-              onClick={() => {
-                window.location.hash = `#/supplier/${b.supplier_id}`;
-              }}
-              className="flex flex-col justify-between gap-3 cursor-pointer transition-all duration-150 hover:border-emerald-600/45 dark:hover:border-emerald-500/40 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5"
+              {...rowProps(idx)}
+              onClick={() => openSupplierBill(b)}
+              className={`flex flex-col justify-between gap-3 cursor-pointer transition-all duration-150 hover:border-emerald-600/45 dark:hover:border-emerald-500/40 hover:shadow-[0_12px_24px_-14px_rgba(6,78,59,0.28)] dark:hover:shadow-none hover:-translate-y-0.5 ${
+                isRowActive(idx) ? 'ring-2 ring-emerald-500/70 border-emerald-500/70 bg-emerald-50/70 dark:bg-emerald-950/40' : ''
+              }`}
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
@@ -279,10 +298,16 @@ export function PurchasesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {filtered.slice(0, visibleCount).map((b) => (
+                {visibleItems.map((b, idx) => (
                   <tr
                     key={b.id}
-                    className="hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60 transition-colors duration-150"
+                    {...rowProps(idx)}
+                    onClick={() => openSupplierBill(b)}
+                    className={`transition-colors duration-150 cursor-pointer ${
+                      isRowActive(idx)
+                        ? 'bg-emerald-50/90 dark:bg-emerald-950/60 ring-1 ring-inset ring-emerald-500/50'
+                        : 'hover:bg-emerald-50/60 dark:hover:bg-neutral-800/60'
+                    }`}
                   >
                     <td className="px-4 py-3">
                       <div className="font-mono text-xs sm:text-sm font-medium">{b.bill_no}</div>
