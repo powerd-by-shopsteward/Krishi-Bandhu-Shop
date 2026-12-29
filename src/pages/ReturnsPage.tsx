@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { useSeason } from '../context/SeasonContext.tsx';
@@ -21,7 +21,7 @@ import {
   useVisibleCount,
   ViewToggle,
 } from '../components/ui/Primitives.tsx';
-import { SearchSelect, type SearchSelectOption } from '../components/ui/SearchSelect.tsx';
+import { SearchSelect, type SearchSelectHandle, type SearchSelectOption } from '../components/ui/SearchSelect.tsx';
 
 interface ReturnRow extends ReturnRecord {
   invoiceNo: string;
@@ -33,7 +33,7 @@ interface ReturnableInvoice extends Invoice {
   items: InvoiceItem[];
 }
 
-export function ReturnsPage() {
+export function ReturnsPage({ autoNewReturn = false }: { autoNewReturn?: boolean }) {
   const { settings, toast, confirmAction } = useApp();
   const { selectedSeason, seasonVersion, ensureSeasonOrPrompt, pushUndo } = useSeason();
   const retUrl = `/api/returns?season=${encodeURIComponent(selectedSeason)}`;
@@ -60,6 +60,25 @@ export function ReturnsPage() {
   const [time, setTime] = useState('');
   const [seasonOverride, setSeasonOverride] = useState<string | null | undefined>(undefined);
   const [saving, setSaving] = useState(false);
+  const invoicePickerRef = useRef<SearchSelectHandle>(null);
+
+  useEffect(() => {
+    const focusPicker = () => {
+      invoicePickerRef.current?.open();
+    };
+    const onQuickCreate = (e: Event) => {
+      e.preventDefault();
+      focusPicker();
+    };
+    window.addEventListener('kb:quick-create', onQuickCreate);
+    return () => window.removeEventListener('kb:quick-create', onQuickCreate);
+  }, []);
+
+  useEffect(() => {
+    if (autoNewReturn && !loading) {
+      requestAnimationFrame(() => invoicePickerRef.current?.open());
+    }
+  }, [autoNewReturn, loading]);
 
   const load = useCallback(async () => {
     if (!api.peek(retUrl)) setLoading(true);
@@ -205,6 +224,7 @@ export function ReturnsPage() {
           <div>
             <Label>Select Invoice *</Label>
             <SearchSelect
+              ref={invoicePickerRef}
               items={invoiceOptions}
               value={selectedInvId}
               placeholder="Search invoice # or customer..."

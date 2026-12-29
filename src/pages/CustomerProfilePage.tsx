@@ -95,6 +95,26 @@ export function CustomerProfilePage({ id }: { id: string }) {
     void load();
   }, [load, seasonVersion]);
 
+  useEffect(() => {
+    const onQuickCreate = (e: Event) => {
+      e.preventDefault();
+      if (!customer) return;
+      setEditingPay(null);
+      setPayAmount('');
+      setPayMode('cash');
+      setPayDate(todayStr());
+      setPayTime('');
+      setPaySeasonOverride(
+        seasonsConfigured && selectedSeason !== SEASON_ALL && selectedSeason !== 'untagged'
+          ? selectedSeason
+          : undefined
+      );
+      setPayOpen(true);
+    };
+    window.addEventListener('kb:quick-create', onQuickCreate);
+    return () => window.removeEventListener('kb:quick-create', onQuickCreate);
+  }, [customer, seasonsConfigured, selectedSeason]);
+
   if (loading) return <LoadingState label="Loading customer..." />;
   if (!customer) return <EmptyState title="Customer not found" />;
 

@@ -17,6 +17,7 @@ import {
   Select,
 } from '../components/ui/Primitives.tsx';
 import { SearchSelect, type SearchSelectHandle, type SearchSelectOption } from '../components/ui/SearchSelect.tsx';
+import { ProductFormModal } from '../components/ui/ProductFormModal.tsx';
 import { CustomerFormModal } from './CustomersPage.tsx';
 
 interface DraftLine {
@@ -53,6 +54,12 @@ export function NewInvoicePage() {
 
   const [customerId, setCustomerId] = useState('');
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
+  const [customerPrefill, setCustomerPrefill] = useState<{ name: string; phone: string }>({
+    name: '',
+    phone: '',
+  });
+  const [productModalOpen, setProductModalOpen] = useState(false);
+  const [productPrefillName, setProductPrefillName] = useState('');
   const [productPickerVal, setProductPickerVal] = useState('');
   const [date, setDate] = useState(todayStr());
   const [time, setTime] = useState('');
@@ -71,6 +78,8 @@ export function NewInvoicePage() {
   });
   const [saving, setSaving] = useState(false);
 
+  const customerWrapRef = useRef<HTMLDivElement>(null);
+  const productWrapRef = useRef<HTMLDivElement>(null);
   const customerRef = useRef<SearchSelectHandle>(null);
   const productRef = useRef<SearchSelectHandle>(null);
   const discountRef = useRef<HTMLInputElement>(null);
@@ -164,6 +173,47 @@ export function NewInvoicePage() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [loading]);
+
+  // Context-aware Alt+C inside New Invoice (works while typing inside Customer/Product search boxes)
+  useEffect(() => {
+    if (loading) return;
+    const openCustomerQuickAdd = (rawQuery = '') => {
+      const q = rawQuery.trim();
+      const looksLikePhone = Boolean(q) && /^[\d+\-\s()]{5,}$/.test(q);
+      setCustomerPrefill({
+        name: looksLikePhone ? '' : q,
+        phone: looksLikePhone ? q : '',
+      });
+      setCustomerModalOpen(true);
+    };
+    const openProductQuickAdd = (rawQuery = '') => {
+      setProductPrefillName(rawQuery.trim());
+      setProductModalOpen(true);
+    };
+
+    const onQuickCreate = (e: Event) => {
+      e.preventDefault();
+      const activeEl = document.activeElement;
+      if (customerWrapRef.current?.contains(activeEl)) {
+        openCustomerQuickAdd(customerRef.current?.getQuery() || '');
+        return;
+      }
+      if (productWrapRef.current?.contains(activeEl)) {
+        openProductQuickAdd(productRef.current?.getQuery() || '');
+        return;
+      }
+      // Smart-pick when neither search box is focused:
+      // no customer selected -> Quick Add Customer, else Quick Add Product
+      if (!customerId) {
+        openCustomerQuickAdd('');
+      } else {
+        openProductQuickAdd('');
+      }
+    };
+
+    window.addEventListener('kb:quick-create', onQuickCreate);
+    return () => window.removeEventListener('kb:quick-create', onQuickCreate);
+  }, [loading, customerId]);
 
   // All invoice math is calculated on the backend via /api/invoices/preview
   useEffect(() => {
@@ -341,7 +391,8 @@ export function NewInvoicePage() {
   if (loading) return <LoadingState label="Preparing invoice builder..." />;
 
   return (
-    <form onSubmit={(e) => void saveInvoice(e, false)} className="flex flex-col gap-4">
+    <>
+      <form onSubmit={(e) => void saveInvoice(e, false)} className="flex flex-col gap-4">
       <PageHeader
         title="New Invoice"
         subtitle="Totals and stock checks are computed on the server"
@@ -360,11 +411,14 @@ export function NewInvoicePage() {
       />
 
       <Card className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div>
+        <div ref={customerWrapRef}>
           <Label>
             Customer (leave empty for Walk-in){' '}
             <kbd className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-neutral-800 text-slate-500 dark:text-neutral-400 border border-slate-200 dark:border-neutral-700">
               F4
+            </kbd>
+            <kbd className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
+              Alt+C Add
             </kbd>
           </Label>
           <SearchSelect
@@ -376,7 +430,15 @@ export function NewInvoicePage() {
             onSelect={(opt) => setCustomerId(opt?.id || '')}
             onPicked={() => requestAnimationFrame(() => productRef.current?.open())}
             onEnterSkip={() => productRef.current?.open()}
-            onAdd={() => setCustomerModalOpen(true)}
+            onAdd={() => {
+              const q = (customerRef.current?.getQuery() || '').trim();
+              const looksLikePhone = Boolean(q) && /^[\d+\-\s()]{5,}$/.test(q);
+              setCustomerPrefill({
+                name: looksLikePhone ? '' : q,
+                phone: looksLikePhone ? q : '',
+              });
+              setCustomerModalOpen(true);
+            }}
           />
         </div>
         <DateTimeFields date={date} time={time} onDateChange={setDate} onTimeChange={setTime} />
@@ -389,11 +451,14 @@ export function NewInvoicePage() {
 
       <Card className="flex flex-col gap-3">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-          <div className="flex-1">
+          <div className="flex-1" ref={productWrapRef}>
             <Label>
               Add product{' '}
               <kbd className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-slate-100 dark:bg-neutral-800 text-slate-500 dark:text-neutral-400 border border-slate-200 dark:border-neutral-700">
                 F2
+              </kbd>
+              <kbd className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
+                Alt+C Add
               </kbd>
               <span className="ml-2 text-[11px] font-normal text-slate-400 dark:text-neutral-500 hidden sm:inline">
                 Enter: Product → Qty → Price → next Product
@@ -404,8 +469,13 @@ export function NewInvoicePage() {
               items={productOptions}
               value={productPickerVal}
               placeholder="Search product to add..."
+              allowAddLabel="Add new product"
               clearOnSelect
               onSelect={addProduct}
+              onAdd={() => {
+                setProductPrefillName((productRef.current?.getQuery() || '').trim());
+                setProductModalOpen(true);
+              }}
               onEnterSkip={() => {
                 if (lines.length > 0) {
                   paidRef.current?.focus();
@@ -679,15 +749,64 @@ export function NewInvoicePage() {
           </div>
         </Card>
       </div>
+      </form>
 
       <CustomerFormModal
         open={customerModalOpen}
+        initialName={customerPrefill.name}
+        initialPhone={customerPrefill.phone}
         onClose={() => setCustomerModalOpen(false)}
         onSaved={(c) => {
           setCustomers((prev) => [c, ...prev]);
           setCustomerId(c.id);
+          requestAnimationFrame(() => productRef.current?.open());
         }}
       />
-    </form>
+
+      <ProductFormModal
+        open={productModalOpen}
+        initialName={productPrefillName}
+        onClose={() => setProductModalOpen(false)}
+        onSaved={(savedProd) => {
+          setProducts((prev) => {
+            const exists = prev.some((x) => x.id === savedProd.id);
+            return exists
+              ? prev.map((x) => (x.id === savedProd.id ? savedProd : x))
+              : [savedProd, ...prev];
+          });
+          const key = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const unit = savedProd.dual
+            ? savedProd.primary_unit === 'pack_unit'
+              ? savedProd.pack_unit || savedProd.base_unit || 'bag'
+              : savedProd.base_unit || 'kg'
+            : savedProd.unit || 'piece';
+          const price = savedProd.dual
+            ? unit === savedProd.pack_unit
+              ? Number(savedProd.price_pack || 0)
+              : Number(savedProd.price_base || 0)
+            : Number(savedProd.price || 0);
+          pendingFocusKeyRef.current = key;
+          setLines((prev) => [
+            ...prev,
+            {
+              key,
+              product_id: savedProd.id,
+              product_name: savedProd.name,
+              dual: Boolean(savedProd.dual),
+              base_unit: savedProd.base_unit,
+              pack_unit: savedProd.pack_unit,
+              pack_size: savedProd.pack_size,
+              price_base: Number(savedProd.price_base || 0),
+              price_pack: Number(savedProd.price_pack || 0),
+              unit,
+              qty: 1,
+              price,
+              stockLabel: savedProd.display?.stockLabel || `${savedProd.stock}`,
+            },
+          ]);
+          setProductPickerVal('');
+        }}
+      />
+    </>
   );
 }

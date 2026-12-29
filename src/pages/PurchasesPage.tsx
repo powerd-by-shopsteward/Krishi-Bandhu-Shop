@@ -4,8 +4,9 @@ import { useApp } from '../context/AppContext.tsx';
 import { useSeason } from '../context/SeasonContext.tsx';
 import { downloadPdfReport, printReport } from '../lib/reports.ts';
 import { useListKeyboardNav } from '../lib/useListKeyboardNav.ts';
-import { fmtDate, formatRupees } from '../shared/formatters.ts';
+import { formatRupees, fmtDate } from '../shared/formatters.ts';
 import type { SupplierInvoice } from '../shared/types.ts';
+import { PurchaseSupplierPickerModal } from '../components/ui/QuickCreateModal.tsx';
 import {
   Button,
   Card,
@@ -44,7 +45,17 @@ export function PurchasesPage() {
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState('date-desc');
   const [viewMode, setViewMode] = useViewMode('purchases', 'list');
+  const [pickerOpen, setPickerOpen] = useState(false);
   const { visibleCount, loadMore } = useVisibleCount(`${search}|${sortBy}|${selectedSeason}`);
+
+  useEffect(() => {
+    const onQuickCreate = (e: Event) => {
+      e.preventDefault();
+      setPickerOpen(true);
+    };
+    window.addEventListener('kb:quick-create', onQuickCreate);
+    return () => window.removeEventListener('kb:quick-create', onQuickCreate);
+  }, []);
 
   const load = useCallback(async () => {
     if (!api.peek(purUrl)) setLoading(true);
@@ -355,6 +366,7 @@ export function PurchasesPage() {
           />
         </Card>
       )}
+      <PurchaseSupplierPickerModal open={pickerOpen} onClose={() => setPickerOpen(false)} />
     </div>
   );
 }

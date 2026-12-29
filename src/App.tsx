@@ -5,6 +5,7 @@ import { AppShell } from './components/layout/AppShell.tsx';
 import { CalculatorWidget } from './components/ui/CalculatorWidget.tsx';
 import { ConfirmDialog, LoadingState, ToastContainer } from './components/ui/Primitives.tsx';
 import { KeyboardShortcutsModal } from './components/ui/KeyboardShortcutsModal.tsx';
+import { QuickCreateModal } from './components/ui/QuickCreateModal.tsx';
 import { NoActiveSeasonModal, SeasonManagerModal } from './components/ui/SeasonControls.tsx';
 import { ThemeTransitionOverlay } from './components/ui/ThemeTransitionOverlay.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
@@ -43,6 +44,7 @@ function AppRouter() {
   const { performUndo } = useSeason();
   const [hash, setHash] = useState(() => window.location.hash || '#/');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [quickCreateOpen, setQuickCreateOpen] = useState(false);
 
   useEffect(() => {
     const onHash = () => setHash(window.location.hash || '#/');
@@ -74,9 +76,19 @@ function AppRouter() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         const lower = e.key.toLowerCase();
-        if (e.code === 'KeyC' || lower === 'c') {
+        if (e.code === 'Equal' || e.key === '=') {
           e.preventDefault();
           setCalcOpen((prev) => !prev);
+          return;
+        }
+        if (e.code === 'KeyC' || lower === 'c') {
+          if (document.querySelector('[role="dialog"]')) return;
+          e.preventDefault();
+          const ev = new CustomEvent('kb:quick-create', { cancelable: true });
+          const notHandled = window.dispatchEvent(ev);
+          if (notHandled) {
+            setQuickCreateOpen(true);
+          }
           return;
         }
         if (e.code === 'KeyS' || lower === 's') {
@@ -175,9 +187,10 @@ function AppRouter() {
   else if (path.startsWith('/invoice/')) {
     page = <InvoiceViewPage invoiceId={path.slice(9)} autoPrint={params.get('print') === '1'} />;
   } else if (path === '/suppliers') page = <SuppliersPage />;
-  else if (path.startsWith('/supplier/')) page = <SupplierProfilePage supplierId={path.slice(10)} />;
-  else if (path === '/purchases') page = <PurchasesPage />;
-  else if (path === '/returns') page = <ReturnsPage />;
+  else if (path.startsWith('/supplier/')) {
+    page = <SupplierProfilePage supplierId={path.slice(10)} autoNewBill={params.get('newBill') === '1'} />;
+  } else if (path === '/purchases') page = <PurchasesPage />;
+  else if (path === '/returns') page = <ReturnsPage autoNewReturn={params.get('newReturn') === '1'} />;
   else if (path === '/expenses') page = <ExpensesPage />;
   else if (path === '/analytics') page = <AnalyticsPage />;
   else if (path === '/pnl') page = <PnLPage />;
@@ -194,6 +207,7 @@ function AppRouter() {
       <NoActiveSeasonModal />
       <ToastContainer />
       <ConfirmDialog />
+      <QuickCreateModal open={quickCreateOpen} onClose={() => setQuickCreateOpen(false)} />
       <KeyboardShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </AppShell>
   );

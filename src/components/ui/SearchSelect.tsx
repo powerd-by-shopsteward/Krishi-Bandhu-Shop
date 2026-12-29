@@ -15,6 +15,7 @@ export interface SearchSelectOption {
 export interface SearchSelectHandle {
   focus: () => void;
   open: () => void;
+  getQuery: () => string;
 }
 
 interface SearchSelectProps {
@@ -65,6 +66,7 @@ export const SearchSelect = React.forwardRef<SearchSelectHandle, SearchSelectPro
         inputRef.current?.focus();
         setOpen(true);
       },
+      getQuery: () => query,
     }));
 
     useEffect(() => {

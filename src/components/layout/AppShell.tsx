@@ -384,8 +384,8 @@ export function AppShell({
             <button
               type="button"
               onClick={() => setCalcOpen((prev) => !prev)}
-              aria-label="Calculator (Alt+C)"
-              title="Calculator (Alt+C)"
+              aria-label="Calculator (Alt+=)"
+              title="Calculator (Alt+=)"
               className="w-9 h-9 rounded-lg bg-white/15 hover:bg-white/25 text-emerald-50 flex items-center justify-center cursor-pointer transition-colors"
             >
               <Calculator className="w-4 h-4" strokeWidth={2} />
@@ -413,8 +413,8 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => setCalcOpen((prev) => !prev)}
-                title="Calculator (Alt+C)"
-                aria-label="Calculator (Alt+C)"
+                title="Calculator (Alt+=)"
+                aria-label="Calculator (Alt+=)"
                 className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-colors cursor-pointer shrink-0 ${
                   calcOpen
                     ? 'bg-emerald-700 border-emerald-700 text-white dark:bg-emerald-600 dark:border-emerald-600'

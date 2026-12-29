@@ -248,6 +248,15 @@ export function SuppliersPage() {
     rowIdPrefix: 'sup-row',
   });
 
+  useEffect(() => {
+    const onQuickCreate = (e: Event) => {
+      e.preventDefault();
+      setModalOpen(true);
+    };
+    window.addEventListener('kb:quick-create', onQuickCreate);
+    return () => window.removeEventListener('kb:quick-create', onQuickCreate);
+  }, []);
+
   const kpis: [string, string | number][] = [
     ['Suppliers', summary.count],
     ['Total Purchase', formatRupees(summary.totalPurchase)],

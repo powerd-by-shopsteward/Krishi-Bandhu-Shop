@@ -42,11 +42,15 @@ function getFarmerIdError(raw: string): string {
 export function CustomerFormModal({
   open,
   existing,
+  initialName = '',
+  initialPhone = '',
   onClose,
   onSaved,
 }: {
   open: boolean;
   existing?: Customer | null;
+  initialName?: string;
+  initialPhone?: string;
   onClose: () => void;
   onSaved: (customer: Customer) => void;
 }) {
@@ -61,14 +65,14 @@ export function CustomerFormModal({
 
   useEffect(() => {
     if (open) {
-      setName(existing?.name || '');
-      setPhone(existing?.phone || '');
+      setName(existing?.name ?? initialName);
+      setPhone(existing?.phone ?? initialPhone);
       setAddress(existing?.address || '');
       setFarmerId(existing?.farmer_id || '');
       setDate(existing?.joined_date || todayStr());
       setTime(existing?.tx_time || '');
     }
-  }, [open, existing]);
+  }, [open, existing, initialName, initialPhone]);
 
   const trimmedFarmerId = farmerId.trim();
   const farmerIdError = getFarmerIdError(farmerId);
@@ -210,6 +214,16 @@ export function CustomersPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    const onQuickCreate = (e: Event) => {
+      e.preventDefault();
+      setEditing(null);
+      setModalOpen(true);
+    };
+    window.addEventListener('kb:quick-create', onQuickCreate);
+    return () => window.removeEventListener('kb:quick-create', onQuickCreate);
+  }, []);
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();

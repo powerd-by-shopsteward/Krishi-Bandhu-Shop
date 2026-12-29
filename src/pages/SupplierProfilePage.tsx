@@ -90,7 +90,13 @@ function makeDraftLine(products: ProductWithComputed[]): DraftBillLine {
   };
 }
 
-export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
+export function SupplierProfilePage({
+  supplierId,
+  autoNewBill = false,
+}: {
+  supplierId: string;
+  autoNewBill?: boolean;
+}) {
   const { settings, toast, confirmAction } = useApp();
   const { seasons, selectedSeason, selectedSeasonLabel, seasonsConfigured, seasonVersion, ensureSeasonOrPrompt, pushUndo } = useSeason();
   const [supplier, setSupplier] = useState<Supplier | null>(null);
@@ -179,6 +185,22 @@ export function SupplierProfilePage({ supplierId }: { supplierId: string }) {
     setBillModalOpen(true);
     void loadProducts();
   }
+
+  useEffect(() => {
+    if (!autoNewBill || loading || !supplier) return;
+    openNewBill();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoNewBill, loading, supplier?.id]);
+
+  useEffect(() => {
+    const onQuickCreate = (e: Event) => {
+      e.preventDefault();
+      if (!supplier) return;
+      openNewBill();
+    };
+    window.addEventListener('kb:quick-create', onQuickCreate);
+    return () => window.removeEventListener('kb:quick-create', onQuickCreate);
+  });
 
   function openEditBill(b: SupplierInvoice) {
     setEditingBill(b);

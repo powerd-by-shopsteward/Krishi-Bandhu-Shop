@@ -86,6 +86,15 @@ export function ExpensesPage() {
     setModalOpen(true);
   }
 
+  useEffect(() => {
+    const onQuickCreate = (e: Event) => {
+      e.preventDefault();
+      openNew();
+    };
+    window.addEventListener('kb:quick-create', onQuickCreate);
+    return () => window.removeEventListener('kb:quick-create', onQuickCreate);
+  });
+
   function openEdit(ex: Expense) {
     setEditing(ex);
     setCategory(ex.category);

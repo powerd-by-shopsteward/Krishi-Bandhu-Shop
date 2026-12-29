@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext.tsx';
 import { useSeason } from '../context/SeasonContext.tsx';
 import { formatNum, formatRupees } from '../shared/formatters.ts';
 import type { SeedsDashboardResponse } from '../shared/types.ts';
+import { ProductFormModal } from '../components/ui/ProductFormModal.tsx';
 import {
   Card,
   EmptyState,
@@ -24,7 +25,17 @@ export function SeedsPage() {
   const [data, setData] = useState<SeedsDashboardResponse | null>(() => cached || null);
   const [loading, setLoading] = useState(() => !cached);
   const [viewMode, setViewMode] = useViewMode('seeds', 'list');
+  const [formOpen, setFormOpen] = useState(false);
   const { visibleCount, loadMore } = useVisibleCount(`seeds-${selectedSeason}`);
+
+  useEffect(() => {
+    const onQuickCreate = (e: Event) => {
+      e.preventDefault();
+      setFormOpen(true);
+    };
+    window.addEventListener('kb:quick-create', onQuickCreate);
+    return () => window.removeEventListener('kb:quick-create', onQuickCreate);
+  }, []);
 
   const load = useCallback(async () => {
     if (!api.peek<SeedsDashboardResponse>(seedsUrl)) setLoading(true);
@@ -188,6 +199,12 @@ export function SeedsPage() {
           />
         )}
       </Card>
+      <ProductFormModal
+        open={formOpen}
+        initialCategory="Seed"
+        onClose={() => setFormOpen(false)}
+        onSaved={() => void load()}
+      />
     </div>
   );
 }

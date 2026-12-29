@@ -67,6 +67,15 @@ export function InvoicesPage() {
     void load();
   }, [load, seasonVersion]);
 
+  useEffect(() => {
+    const onQuickCreate = (e: Event) => {
+      e.preventDefault();
+      window.location.hash = '#/invoice/new';
+    };
+    window.addEventListener('kb:quick-create', onQuickCreate);
+    return () => window.removeEventListener('kb:quick-create', onQuickCreate);
+  }, []);
+
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim();
     const list = invoices.filter((inv) => {
