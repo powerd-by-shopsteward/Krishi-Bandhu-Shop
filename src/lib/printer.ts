@@ -9,6 +9,95 @@ import {
   txDateTime,
 } from '../shared/formatters.ts';
 
+const UNSUPPORTED_COLOR_FN_RE = /\b(?:oklch|oklab|lch|lab|color-mix|color)\s*\(/i;
+
+function createColorConverter(): (raw: string) => string {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1;
+  canvas.height = 1;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const cache = new Map<string, string>();
+
+  return (raw: string): string => {
+    const key = raw.trim();
+    const cached = cache.get(key);
+    if (cached) return cached;
+    if (!ctx) return 'rgba(0, 0, 0, 0)';
+    try {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0)';
+      ctx.fillStyle = key;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      const alpha = Math.round((a / 255) * 1000) / 1000;
+      const rgba = alpha >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${alpha})`;
+      cache.set(key, rgba);
+      return rgba;
+    } catch {
+      return 'rgba(0, 0, 0, 0)';
+    }
+  };
+}
+
+/** Replaces every oklch/oklab/lch/lab/color-mix/color(...) expression in a CSS string with rgba(). */
+function sanitizeCssColors(cssText: string, toRgba: (raw: string) => string): string {
+  if (!UNSUPPORTED_COLOR_FN_RE.test(cssText)) return cssText;
+
+  let out = '';
+  let i = 0;
+  const len = cssText.length;
+
+  while (i < len) {
+    UNSUPPORTED_COLOR_FN_RE.lastIndex = 0;
+    const match = UNSUPPORTED_COLOR_FN_RE.exec(cssText.slice(i));
+    if (!match) {
+      out += cssText.slice(i);
+      break;
+    }
+    const start = i + match.index;
+    out += cssText.slice(i, start);
+
+    // Find the matching closing parenthesis (supports nested parens like color-mix(in oklch, ...))
+    const openParen = cssText.indexOf('(', start);
+    let depth = 0;
+    let end = openParen;
+    while (end < len) {
+      if (cssText[end] === '(') depth++;
+      else if (cssText[end] === ')') {
+        depth--;
+        if (depth === 0) {
+          end++;
+          break;
+        }
+      }
+      end++;
+    }
+
+    const expr = cssText.slice(start, end);
+    out += toRgba(expr);
+    i = end;
+  }
+
+  return out;
+}
+
+const COLOR_PROPS = [
+  'color',
+  'background-color',
+  'border-top-color',
+  'border-right-color',
+  'border-bottom-color',
+  'border-left-color',
+  'outline-color',
+  'text-decoration-color',
+  'fill',
+  'stroke',
+  'caret-color',
+  'box-shadow',
+  'text-shadow',
+  'background-image',
+] as const;
+
 /** Shares an HTML receipt DOM element as a crisp PNG image via Web Share API or downloads it. */
 export async function shareElementAsImage(
   element: HTMLElement,
@@ -24,10 +113,72 @@ export async function shareElementAsImage(
   element.style.background = '#ffffff';
 
   try {
+    const toRgba = createColorConverter();
     const canvas = await html2canvas(element, {
       scale: 2,
       useCORS: true,
       backgroundColor: '#ffffff',
+      onclone: (clonedDoc, clonedEl) => {
+        // 1. Render receipt cleanly on light paper even when the owner is in dark mode
+        clonedDoc.documentElement.classList.remove('dark');
+        clonedDoc.body.style.backgroundColor = '#ffffff';
+        clonedDoc.body.style.color = '#0f172a';
+
+        // 2. Capture true browser-resolved colors BEFORE sanitizing stylesheets so var()/color-mix() stay accurate
+        const captured: Array<{ el: HTMLElement | SVGElement; prop: string; val: string }> = [];
+        const view = clonedDoc.defaultView;
+        if (view) {
+          const nodes: Element[] = [
+            clonedDoc.documentElement,
+            clonedDoc.body,
+            clonedEl,
+            ...Array.from(clonedEl.querySelectorAll('*')),
+          ];
+          for (const node of nodes) {
+            if (!(node instanceof HTMLElement || node instanceof SVGElement)) continue;
+            const computed = view.getComputedStyle(node);
+            for (const prop of COLOR_PROPS) {
+              const val = computed.getPropertyValue(prop);
+              if (val && UNSUPPORTED_COLOR_FN_RE.test(val)) {
+                captured.push({ el: node, prop, val: sanitizeCssColors(val, toRgba) });
+              }
+            }
+          }
+        }
+
+        // 3. Rewrite Tailwind v4 oklch/oklab/color-mix tokens inside cloned <style> tags
+        clonedDoc.querySelectorAll('style').forEach((styleEl) => {
+          if (styleEl.textContent && UNSUPPORTED_COLOR_FN_RE.test(styleEl.textContent)) {
+            styleEl.textContent = sanitizeCssColors(styleEl.textContent, toRgba);
+          }
+        });
+
+        // 4. Rewrite same-origin linked stylesheets (production Vite bundles) in the cloned document
+        const sheets = Array.from(clonedDoc.styleSheets);
+        for (const sheet of sheets) {
+          const owner = sheet.ownerNode;
+          if (!(owner instanceof HTMLLinkElement)) continue;
+          try {
+            const rules = sheet.cssRules;
+            let cssText = '';
+            for (let r = 0; r < rules.length; r++) {
+              cssText += rules[r].cssText + '\n';
+            }
+            if (UNSUPPORTED_COLOR_FN_RE.test(cssText)) {
+              const replacement = clonedDoc.createElement('style');
+              replacement.textContent = sanitizeCssColors(cssText, toRgba);
+              owner.replaceWith(replacement);
+            }
+          } catch {
+            // Skip cross-origin stylesheets that block cssRules reading
+          }
+        }
+
+        // 5. Apply exact captured rgba inline values so nothing turns transparent
+        for (const item of captured) {
+          item.el.style.setProperty(item.prop, item.val, 'important');
+        }
+      },
     });
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
     if (!blob) throw new Error('Could not generate image');
